@@ -16,12 +16,16 @@ class TimelineRuntimeState:
     is_panning: bool = False
     is_dragging_splitter: bool = False
     is_resizing_height: bool = False
+    is_dragging_keyframes: bool = False
 
     # Layer duration bar drag state ("MOVE", "TRIM_IN", "TRIM_OUT", or None)
     drag_bar_layer: str | None = None
     drag_bar_mode: str | None = None
     drag_initial_frame_in: int = 1
     drag_initial_frame_out: int = 250
+
+    # Keyframe drag state
+    drag_kf_last_delta: int = 0
 
     drag_start_x: float = 0.0
     drag_start_y: float = 0.0
@@ -33,13 +37,17 @@ class TimelineRuntimeState:
     hovered_zone: str = "NONE"
     hovered_layer_name: str | None = None
     expanded_layers: set[str] = field(default_factory=set)
+    visible_props: dict[str, tuple[str, ...]] = field(default_factory=dict)
     selected_layers: set[str] = field(default_factory=set)
+    selected_keyframes: set[tuple[str, str, int]] = field(default_factory=set)
 
     def reset_interactions(self) -> None:
         self.is_scrubbing = False
         self.is_panning = False
         self.is_dragging_splitter = False
         self.is_resizing_height = False
+        self.is_dragging_keyframes = False
+        self.drag_kf_last_delta = 0
         self.drag_bar_layer = None
         self.drag_bar_mode = None
         self.hovered_zone = "NONE"

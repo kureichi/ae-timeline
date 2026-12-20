@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from .keyframe_model import KeyframeMarker
+
 if TYPE_CHECKING:
     import bpy
 
@@ -46,6 +48,7 @@ class LayerItem:
     rotation_deg: tuple[float, float, float]
     expanded: bool = False
     properties: tuple[str, ...] = field(default_factory=lambda: TRANSFORM_PROPERTIES)
+    keyframes: dict[str, list[KeyframeMarker]] = field(default_factory=dict)
 
 
 def _label_color_for_type(obj_type: str) -> tuple[float, float, float, float]:
@@ -64,11 +67,13 @@ def collect_scene_layers(
     context: "bpy.types.Context",
     expanded_layers: set[str] | None = None,
     selected_layers: set[str] | None = None,
+    visible_props: dict[str, tuple[str, ...]] | None = None,
 ) -> list[LayerItem]:
     """Collect objects from the active Blender scene as AE-style LayerItems."""
     import math
 
     from ..properties.timeline_props import ensure_object_ae_range
+    from .keyframe_model import get_all_layer_keyframes
 
     scene = context.scene
     if scene is None:
@@ -76,6 +81,7 @@ def collect_scene_layers(
 
     expanded_set = expanded_layers or set()
     selected_set = selected_layers or set()
+    props_map = visible_props or {}
     active_obj = getattr(context, "active_object", None)
 
     layers: list[LayerItem] = []
@@ -84,6 +90,7 @@ def collect_scene_layers(
         ae = obj.ae_timeline
         rot = obj.rotation_euler
         is_selected = (obj.name in selected_set) or obj.select_get()
+        shown_props = props_map.get(obj.name, TRANSFORM_PROPERTIES)
         layers.append(
             LayerItem(
                 index=idx,
@@ -100,6 +107,8 @@ def collect_scene_layers(
                 scale=(float(obj.scale.x) * 100.0, float(obj.scale.y) * 100.0, float(obj.scale.z) * 100.0),
                 rotation_deg=(math.degrees(rot.x), math.degrees(rot.y), math.degrees(rot.z)),
                 expanded=(obj.name in expanded_set),
+                properties=shown_props,
+                keyframes=get_all_layer_keyframes(obj),
             )
         )
     return layers
