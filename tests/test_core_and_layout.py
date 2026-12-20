@@ -52,15 +52,17 @@ class TestTimeMath(unittest.TestCase):
 
 class TestLayoutAndHitTest(unittest.TestCase):
     def test_layout_zones(self) -> None:
-        layout = compute_layout(1200.0, 800.0, 280.0, 0.35)
+        layout = compute_layout(1200.0, 800.0, 300.0, 0.38)
         self.assertEqual(layout.panel.w, 1200.0)
-        self.assertEqual(layout.panel.h, 280.0)
+        self.assertEqual(layout.panel.h, 300.0)
         self.assertEqual(hit_test_zone(600.0, 500.0, layout), "OUTSIDE")
-        self.assertEqual(hit_test_zone(50.0, 265.0, layout), "TOP_BAR")
+        self.assertEqual(hit_test_zone(50.0, layout.top_left_bar.y + 10.0, layout), "TOP_LEFT_BAR")
         self.assertEqual(hit_test_zone(layout.splitter.x + 1.0, 100.0, layout), "SPLITTER")
+        self.assertEqual(hit_test_zone(layout.work_area.x + 20.0, layout.work_area.y + 6.0, layout), "WORK_AREA")
         self.assertEqual(hit_test_zone(layout.ruler.x + 20.0, layout.ruler.y + 10.0, layout), "RULER")
         self.assertEqual(hit_test_zone(layout.layer_body.x + 20.0, 50.0, layout), "LAYER_BODY")
         self.assertEqual(hit_test_zone(layout.track_body.x + 20.0, 50.0, layout), "TRACK_BODY")
+        self.assertEqual(hit_test_zone(50.0, 10.0, layout), "FOOTER")
 
 
 class TestRuntimeState(unittest.TestCase):
