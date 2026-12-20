@@ -102,8 +102,8 @@ def _draw_work_area_and_ruler(context: bpy.types.Context, layout: TimelineLayout
     draw_line(wa.x, wa.y, wa.right, wa.y, AETheme.BORDER_DARK)
 
     _set_scissor(wa)
-    wa_x1 = frame_to_x(scene.frame_start, wa.x, scroll_x, ppf)
-    wa_x2 = frame_to_x(scene.frame_end, wa.x, scroll_x, ppf)
+    wa_x1 = frame_to_x(max(0, scene.frame_start), wa.x, scroll_x, ppf)
+    wa_x2 = frame_to_x(max(0, scene.frame_end), wa.x, scroll_x, ppf)
     wa_left = max(wa.x, wa_x1)
     wa_right = min(wa.right, wa_x2)
     if wa_right > wa_left:
@@ -118,10 +118,11 @@ def _draw_work_area_and_ruler(context: bpy.types.Context, layout: TimelineLayout
 
     _set_scissor(ruler)
     start_f, end_f = visible_frame_range(ruler.x, ruler.w, scroll_x, ppf)
+    start_f = max(0, start_f)
     major_step, subdivisions = compute_ruler_step(ppf)
     minor_step = max(1, major_step // subdivisions) if subdivisions > 1 else major_step
 
-    first_tick = (start_f // minor_step) * minor_step
+    first_tick = max(0, (start_f // minor_step) * minor_step)
     for f in range(first_tick, end_f + 1, minor_step):
         tx = frame_to_x(f, ruler.x, scroll_x, ppf)
         if tx < ruler.x - 1.0 or tx > ruler.right + 1.0:
@@ -169,8 +170,9 @@ def _draw_layers_and_tracks(
     # Subtle vertical frame grid in track body
     _set_scissor(tb)
     start_f, end_f = visible_frame_range(tb.x, tb.w, scroll_x, ppf)
+    start_f = max(0, start_f)
     major_step, _ = compute_ruler_step(ppf)
-    first_grid = (start_f // major_step) * major_step
+    first_grid = max(0, (start_f // major_step) * major_step)
     for f in range(first_grid, end_f + 1, major_step):
         gx = frame_to_x(f, tb.x, scroll_x, ppf)
         draw_line(gx, tb.y, gx, tb.top, AETheme.GRID_VERTICAL)
@@ -184,7 +186,8 @@ def _draw_layers_and_tracks(
         in_range = layer.frame_in <= current_frame <= layer.frame_out
 
         if row_y + AETheme.ROW_HEIGHT >= lb.y and row_y <= lb.top:
-            if layer.selected or layer.active:
+            is_selected = layer.selected or layer.active
+            if is_selected:
                 bg_col = AETheme.BG_ROW_SELECTED
             elif state.hovered_layer_name == layer.name:
                 bg_col = AETheme.BG_ROW_HOVER
@@ -225,17 +228,27 @@ def _draw_layers_and_tracks(
 
             # Right Track Row + Draggable AE Duration Bar
             _set_scissor(tb)
-            track_bg = AETheme.BG_ROW_EVEN if row_idx % 2 == 0 else AETheme.BG_ROW_ODD
+            if is_selected:
+                track_bg = AETheme.BG_TRACK_SELECTED
+            else:
+                track_bg = AETheme.BG_ROW_EVEN if row_idx % 2 == 0 else AETheme.BG_ROW_ODD
             draw_rect(tb.x, row_y, tb.w, AETheme.ROW_HEIGHT, track_bg)
             draw_line(tb.x, row_y, tb.right, row_y, AETheme.BORDER_DARK)
 
             bar_x1 = frame_to_x(layer.frame_in, tb.x, scroll_x, ppf)
             bar_x2 = frame_to_x(layer.frame_out, tb.x, scroll_x, ppf)
             bar_w = max(6.0, bar_x2 - bar_x1)
-            alpha = 0.88 if (layer.selected or state.drag_bar_layer == layer.name) else 0.72
-            bar_col = (layer.label_color[0], layer.label_color[1], layer.label_color[2], alpha)
+            boost = 0.16 if (is_selected or state.drag_bar_layer == layer.name) else 0.0
+            alpha = 0.96 if (is_selected or state.drag_bar_layer == layer.name) else 0.70
+            bar_col = (
+                min(1.0, layer.label_color[0] + boost),
+                min(1.0, layer.label_color[1] + boost),
+                min(1.0, layer.label_color[2] + boost),
+                alpha,
+            )
+            border_col = AETheme.BAR_BORDER_SELECTED if is_selected else AETheme.BORDER_DARK
             draw_rect(bar_x1, row_y + 2.0, bar_w, AETheme.ROW_HEIGHT - 4.0, bar_col)
-            draw_rect_outline(bar_x1, row_y + 2.0, bar_w, AETheme.ROW_HEIGHT - 4.0, AETheme.BORDER_DARK)
+            draw_rect_outline(bar_x1, row_y + 2.0, bar_w, AETheme.ROW_HEIGHT - 4.0, border_col)
             gpu.state.scissor_test_set(False)
 
         # Expanded Transform Sub-rows
