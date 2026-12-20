@@ -36,6 +36,7 @@ from ..core.keyframe_model import (
     get_property_values,
     insert_property_keyframe,
     move_property_keyframe,
+    set_easy_ease,
     set_property_value,
 )
 from ..core.layer_model import TRANSFORM_PROPERTIES, collect_scene_layers
@@ -358,6 +359,17 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         if event.value == "PRESS" and not event.ctrl and not event.alt:
             if event.type in _AE_PROP_SHORTCUTS:
                 self._apply_property_shortcut(_AE_PROP_SHORTCUTS[event.type], additive=event.shift)
+                _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+
+            if event.type == "F9" and state.selected_keyframes:
+                # AE Easy Ease on the selected keyframes
+                for lname, pname, frame in list(state.selected_keyframes):
+                    obj = scene.objects.get(lname)
+                    if obj is not None:
+                        set_easy_ease(obj, pname, frame)
+                scene.frame_set(scene.frame_current)
+                self._undo_push("AE Timeline: Easy Ease")
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
