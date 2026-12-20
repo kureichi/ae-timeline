@@ -1,4 +1,4 @@
-"""Main 2D GPU draw handler renderer for the After Effects-style timeline."""
+"""Main 2D GPU draw handler renderer matching Adobe After Effects' timeline UI."""
 
 from __future__ import annotations
 
@@ -14,12 +14,17 @@ from ..core.time_math import (
     visible_frame_range,
 )
 from .gpu_primitives import (
+    draw_circle_filled,
+    draw_diamond,
+    draw_icon_eye,
+    draw_icon_graph,
+    draw_icon_search,
+    draw_icon_stopwatch,
     draw_line,
     draw_poly_filled,
     draw_rect,
     draw_rect_outline,
     draw_text,
-    measure_text_width,
 )
 from .layout import Rect, TimelineLayout, compute_layout
 from .theme import AETheme
@@ -35,39 +40,39 @@ def _set_scissor(rect: Rect) -> None:
     )
 
 
-def _draw_top_bar(context: bpy.types.Context, layout: TimelineLayout, settings) -> None:
-    tb = layout.top_bar
-    draw_rect(tb.x, tb.y, tb.w, tb.h, AETheme.BG_HEADER)
-    draw_line(tb.x, tb.y, tb.right, tb.y, AETheme.BORDER_DARK)
+def _draw_top_left_bar(context: bpy.types.Context, layout: TimelineLayout, settings) -> None:
+    tl = layout.top_left_bar
+    draw_rect(tl.x, tl.y, tl.w, tl.h, AETheme.BG_HEADER)
+    draw_line(tl.x, tl.y, tl.right, tl.y, AETheme.BORDER_DARK)
 
     # Top resize grip highlight
     rg = layout.resize_grip
-    grip_color = AETheme.SPLITTER_HOVER if get_runtime_state().hovered_zone == "RESIZE_GRIP" else AETheme.BORDER_SUBTLE
-    draw_line(rg.x, rg.top - 1.0, rg.right, rg.top - 1.0, grip_color, width=2.0)
+    grip_col = AETheme.SPLITTER_HOVER if get_runtime_state().hovered_zone == "RESIZE_GRIP" else AETheme.BORDER_SUBTLE
+    draw_line(rg.x, rg.top - 1.0, rg.right, rg.top - 1.0, grip_col, width=2.0)
 
     scene = context.scene
     fps = scene.render.fps / max(0.001, scene.render.fps_base)
     current_frame = scene.frame_current
 
-    # Comp / Scene Tab
-    tab_text = f"Comp: {scene.name}"
-    draw_rect(tb.x + 8.0, tb.y + 3.0, 145.0, tb.h - 6.0, AETheme.BG_PANEL)
-    draw_rect_outline(tb.x + 8.0, tb.y + 3.0, 145.0, tb.h - 6.0, AETheme.BORDER_SUBTLE)
-    draw_text(tab_text[:20], tb.x + 16.0, tb.y + 9.0, size=11, color=AETheme.TEXT_PRIMARY)
-
-    # AE Blue Timecode & Frame readout
+    # AE Blue Timecode + Frame/FPS readout (top-left corner)
     tc = format_timecode(current_frame, fps)
-    draw_text(tc, tb.x + 170.0, tb.y + 8.0, size=13, color=AETheme.TEXT_ACCENT)
-    draw_text(f"{current_frame}f  |  {fps:.2f} fps", tb.x + 262.0, tb.y + 9.0, size=11, color=AETheme.TEXT_SECONDARY)
+    draw_text(tc, tl.x + 8.0, tl.y + 18.0, size=13, color=AETheme.TEXT_ACCENT)
+    draw_text(f"{current_frame:05d} ({fps:.2f} fps)", tl.x + 8.0, tl.y + 5.0, size=9, color=AETheme.TEXT_ACCENT)
 
-    # Graph Editor Toggle Button
+    # Search input box in the middle
+    search_x = tl.x + 112.0
+    search_w = max(0.0, layout.graph_toggle_btn.x - search_x - 36.0)
+    if search_w > 45.0:
+        draw_rect(search_x, tl.y + 8.0, search_w, 20.0, AETheme.BG_INPUT)
+        draw_rect_outline(search_x, tl.y + 8.0, search_w, 20.0, AETheme.BORDER_SUBTLE)
+        draw_icon_search(search_x + 10.0, tl.y + 18.0, AETheme.TEXT_SECONDARY)
+
+    # Graph Editor toggle icon button right next to splitter
     gb = layout.graph_toggle_btn
-    btn_col = AETheme.BTN_ACTIVE if settings.show_graph_editor else AETheme.BTN_BG
-    draw_rect(gb.x, gb.y, gb.w, gb.h, btn_col)
+    btn_bg = AETheme.BTN_ACTIVE if settings.show_graph_editor else AETheme.BTN_BG
+    draw_rect(gb.x, gb.y, gb.w, gb.h, btn_bg)
     draw_rect_outline(gb.x, gb.y, gb.w, gb.h, AETheme.BORDER_SUBTLE)
-    label = "Graph Editor"
-    lw = measure_text_width(label, size=10)
-    draw_text(label, gb.x + (gb.w - lw) * 0.5, gb.y + 6.0, size=10, color=AETheme.TEXT_PRIMARY)
+    draw_icon_graph(gb.x + gb.w * 0.5, gb.y + gb.h * 0.5, settings.show_graph_editor)
 
 
 def _draw_layer_header(layout: TimelineLayout) -> None:
@@ -75,36 +80,43 @@ def _draw_layer_header(layout: TimelineLayout) -> None:
     draw_rect(lh.x, lh.y, lh.w, lh.h, AETheme.BG_RULER)
     draw_line(lh.x, lh.y, lh.right, lh.y, AETheme.BORDER_DARK)
 
-    # Column headers: Eye | # | Layer Name | Type
-    y_text = lh.y + 11.0
-    draw_text("V", lh.x + 10.0, y_text, size=10, color=AETheme.TEXT_SECONDARY)
-    draw_text("#", lh.x + 30.0, y_text, size=10, color=AETheme.TEXT_SECONDARY)
-    draw_text("Layer Name", lh.x + 56.0, y_text, size=10, color=AETheme.TEXT_SECONDARY)
-    if lh.w > 230.0:
-        draw_text("Type", lh.right - 64.0, y_text, size=10, color=AETheme.TEXT_SECONDARY)
+    _set_scissor(lh)
+    y_text = lh.y + 6.0
+    draw_icon_eye(lh.x + 13.0, lh.y + lh.h * 0.5, True, AETheme.TEXT_SECONDARY, AETheme.TEXT_MUTED)
+    draw_text("#", lh.x + 38.0, y_text, size=10, color=AETheme.TEXT_SECONDARY)
+    draw_text("Layer Name", lh.x + 68.0, y_text, size=10, color=AETheme.TEXT_SECONDARY)
+    if lh.w > 280.0:
+        draw_text("Parent & Link", lh.right - 92.0, y_text, size=10, color=AETheme.TEXT_SECONDARY)
+    gpu.state.scissor_test_set(False)
 
 
-def _draw_ruler(context: bpy.types.Context, layout: TimelineLayout, settings) -> None:
+def _draw_work_area_and_ruler(context: bpy.types.Context, layout: TimelineLayout, settings) -> None:
+    wa = layout.work_area
     ruler = layout.ruler
-    draw_rect(ruler.x, ruler.y, ruler.w, ruler.h, AETheme.BG_RULER)
-    draw_line(ruler.x, ruler.y, ruler.right, ruler.y, AETheme.BORDER_DARK)
-
-    _set_scissor(ruler)
     scene = context.scene
     ppf = settings.pixels_per_frame
     scroll_x = settings.scroll_x
 
-    # Work Area Bar (top strip of ruler)
-    wa_x1 = frame_to_x(scene.frame_start, ruler.x, scroll_x, ppf)
-    wa_x2 = frame_to_x(scene.frame_end, ruler.x, scroll_x, ppf)
-    wa_left = max(ruler.x, wa_x1)
-    wa_right = min(ruler.right, wa_x2)
-    if wa_right > wa_left:
-        draw_rect(wa_left, ruler.top - 9.0, wa_right - wa_left, 7.0, AETheme.WORK_AREA_BG)
-        draw_rect(wa_left, ruler.top - 9.0, 4.0, 7.0, AETheme.WORK_AREA_HANDLE)
-        draw_rect(wa_right - 4.0, ruler.top - 9.0, 4.0, 7.0, AETheme.WORK_AREA_HANDLE)
+    # Work Area strip
+    draw_rect(wa.x, wa.y, wa.w, wa.h, AETheme.WORK_AREA_TRACK)
+    draw_line(wa.x, wa.y, wa.right, wa.y, AETheme.BORDER_DARK)
 
-    # Frame Ticks & Labels
+    _set_scissor(wa)
+    wa_x1 = frame_to_x(scene.frame_start, wa.x, scroll_x, ppf)
+    wa_x2 = frame_to_x(scene.frame_end, wa.x, scroll_x, ppf)
+    wa_left = max(wa.x, wa_x1)
+    wa_right = min(wa.right, wa_x2)
+    if wa_right > wa_left:
+        draw_rect(wa_left, wa.y + 3.0, wa_right - wa_left, wa.h - 6.0, AETheme.WORK_AREA_BG)
+        draw_rect(wa_left, wa.y + 2.0, 5.0, wa.h - 4.0, AETheme.WORK_AREA_HANDLE)
+        draw_rect(wa_right - 5.0, wa.y + 2.0, 5.0, wa.h - 4.0, AETheme.WORK_AREA_HANDLE)
+    gpu.state.scissor_test_set(False)
+
+    # Time Ruler
+    draw_rect(ruler.x, ruler.y, ruler.w, ruler.h, AETheme.BG_RULER)
+    draw_line(ruler.x, ruler.y, ruler.right, ruler.y, AETheme.BORDER_DARK)
+
+    _set_scissor(ruler)
     start_f, end_f = visible_frame_range(ruler.x, ruler.w, scroll_x, ppf)
     major_step, subdivisions = compute_ruler_step(ppf)
     minor_step = max(1, major_step // subdivisions) if subdivisions > 1 else major_step
@@ -115,13 +127,29 @@ def _draw_ruler(context: bpy.types.Context, layout: TimelineLayout, settings) ->
         if tx < ruler.x - 1.0 or tx > ruler.right + 1.0:
             continue
         is_major = (f % major_step == 0)
-        tick_h = 10.0 if is_major else 5.0
+        tick_h = 9.0 if is_major else 4.0
         tick_col = AETheme.TICK_MAJOR if is_major else AETheme.TICK_MINOR
-        draw_line(tx, ruler.y, tx, ruler.y + tick_h, tick_col)
+        draw_line(tx, ruler.y + 3.0, tx, ruler.y + 3.0 + tick_h, tick_col)
         if is_major:
-            draw_text(f"{f}", tx + 3.0, ruler.y + 12.0, size=10, color=AETheme.TEXT_SECONDARY)
+            draw_text(f"{f:02d}f", tx + 2.0, ruler.y + 16.0, size=10, color=AETheme.TEXT_SECONDARY)
 
+    # AE green cache/render bar along bottom of ruler
+    draw_rect(ruler.x, ruler.y, ruler.w, 2.0, AETheme.CACHE_GREEN)
     gpu.state.scissor_test_set(False)
+
+
+def _format_subprop_value(layer: LayerItem, prop_name: str) -> str:
+    if prop_name == "Position":
+        return f"{layer.position[0]:.1f}, {layer.position[1]:.1f}, {layer.position[2]:.1f}"
+    if prop_name == "Scale":
+        return f"{layer.scale[0]:.1f}, {layer.scale[1]:.1f}, {layer.scale[2]:.1f}%"
+    if prop_name == "Rotation":
+        return f"{layer.rotation_deg[0]:.1f}°, {layer.rotation_deg[1]:.1f}°, {layer.rotation_deg[2]:.1f}°"
+    if prop_name == "Anchor Point":
+        return "0.0, 0.0, 0.0"
+    if prop_name == "Opacity":
+        return "100%" if layer.visible else "0%"
+    return ""
 
 
 def _draw_layers_and_tracks(
@@ -136,6 +164,7 @@ def _draw_layers_and_tracks(
     ppf = settings.pixels_per_frame
     scroll_x = settings.scroll_x
     scroll_y = settings.scroll_y
+    current_frame = int(context.scene.frame_current)
 
     # Subtle vertical frame grid in track body
     _set_scissor(tb)
@@ -152,8 +181,9 @@ def _draw_layers_and_tracks(
         row_y = cursor_y - AETheme.ROW_HEIGHT
         cursor_y = row_y
 
-        if row_y + AETheme.ROW_HEIGHT >= 0.0 and row_y <= lb.top:
-            # Row background
+        in_range = layer.frame_in <= current_frame <= layer.frame_out
+
+        if row_y + AETheme.ROW_HEIGHT >= lb.y and row_y <= lb.top:
             if layer.selected or layer.active:
                 bg_col = AETheme.BG_ROW_SELECTED
             elif state.hovered_layer_name == layer.name:
@@ -166,30 +196,34 @@ def _draw_layers_and_tracks(
             draw_rect(lb.x, row_y, lb.w, AETheme.ROW_HEIGHT, bg_col)
             draw_line(lb.x, row_y, lb.right, row_y, AETheme.BORDER_DARK)
 
-            # Visibility dot
-            eye_col = AETheme.EYE_ON if layer.visible else AETheme.EYE_OFF
-            draw_rect(lb.x + 10.0, row_y + 7.0, 8.0, 8.0, eye_col)
+            # Eye visibility icon
+            draw_icon_eye(lb.x + 13.0, row_y + AETheme.ROW_HEIGHT * 0.5, layer.visible, AETheme.EYE_ON, AETheme.EYE_OFF)
 
-            # Layer index & color label swatch
-            draw_text(f"{layer.index}", lb.x + 30.0, row_y + 6.0, size=10, color=AETheme.TEXT_SECONDARY)
-            draw_rect(lb.x + 48.0, row_y + 4.0, 6.0, AETheme.ROW_HEIGHT - 8.0, layer.label_color)
-
-            # Disclosure triangle
-            ax = lb.x + 60.0
+            # Disclosure arrow
+            ax = lb.x + 26.0
             ay = row_y + AETheme.ROW_HEIGHT * 0.5
             if layer.expanded:
-                tri = ((ax, ay + 3.0), (ax + 7.0, ay + 3.0), (ax + 3.5, ay - 3.0))
+                tri = ((ax, ay + 2.5), (ax + 6.5, ay + 2.5), (ax + 3.25, ay - 3.0))
             else:
-                tri = ((ax + 1.0, ay + 4.0), (ax + 6.0, ay), (ax + 1.0, ay - 4.0))
+                tri = ((ax + 1.0, ay + 3.5), (ax + 5.5, ay), (ax + 1.0, ay - 3.5))
             draw_poly_filled(tri, AETheme.TEXT_SECONDARY)
 
-            # Layer name & type
-            draw_text(layer.name[:24], lb.x + 74.0, row_y + 6.0, size=11, color=AETheme.TEXT_PRIMARY)
-            if lb.w > 230.0:
-                draw_text(layer.obj_type.title(), lb.right - 64.0, row_y + 6.0, size=10, color=AETheme.TEXT_MUTED)
+            # Color label square + # index
+            draw_rect(lb.x + 36.0, row_y + 5.0, 9.0, AETheme.ROW_HEIGHT - 10.0, layer.label_color)
+            draw_text(f"{layer.index}", lb.x + 50.0, row_y + 6.0, size=10, color=AETheme.TEXT_SECONDARY)
+
+            # Layer name (dimmed if playhead is outside in/out range)
+            name_col = AETheme.TEXT_PRIMARY if (layer.visible and in_range) else AETheme.TEXT_MUTED
+            draw_text(layer.name[:24], lb.x + 68.0, row_y + 6.0, size=11, color=name_col)
+
+            # Parent & Link column
+            if lb.w > 280.0:
+                draw_rect(lb.right - 92.0, row_y + 3.0, 84.0, AETheme.ROW_HEIGHT - 6.0, AETheme.BG_INPUT)
+                draw_rect_outline(lb.right - 92.0, row_y + 3.0, 84.0, AETheme.ROW_HEIGHT - 6.0, AETheme.BORDER_SUBTLE)
+                draw_text(layer.parent_name[:12], lb.right - 86.0, row_y + 6.0, size=10, color=AETheme.TEXT_SECONDARY)
             gpu.state.scissor_test_set(False)
 
-            # Right Track Row + AE Duration Bar
+            # Right Track Row + Draggable AE Duration Bar
             _set_scissor(tb)
             track_bg = AETheme.BG_ROW_EVEN if row_idx % 2 == 0 else AETheme.BG_ROW_ODD
             draw_rect(tb.x, row_y, tb.w, AETheme.ROW_HEIGHT, track_bg)
@@ -197,15 +231,11 @@ def _draw_layers_and_tracks(
 
             bar_x1 = frame_to_x(layer.frame_in, tb.x, scroll_x, ppf)
             bar_x2 = frame_to_x(layer.frame_out, tb.x, scroll_x, ppf)
-            bar_w = max(4.0, bar_x2 - bar_x1)
-            bar_col = (
-                layer.label_color[0],
-                layer.label_color[1],
-                layer.label_color[2],
-                0.78 if layer.selected else 0.58,
-            )
-            draw_rect(bar_x1, row_y + 3.0, bar_w, AETheme.ROW_HEIGHT - 6.0, bar_col)
-            draw_rect_outline(bar_x1, row_y + 3.0, bar_w, AETheme.ROW_HEIGHT - 6.0, AETheme.BORDER_DARK)
+            bar_w = max(6.0, bar_x2 - bar_x1)
+            alpha = 0.88 if (layer.selected or state.drag_bar_layer == layer.name) else 0.72
+            bar_col = (layer.label_color[0], layer.label_color[1], layer.label_color[2], alpha)
+            draw_rect(bar_x1, row_y + 2.0, bar_w, AETheme.ROW_HEIGHT - 4.0, bar_col)
+            draw_rect_outline(bar_x1, row_y + 2.0, bar_w, AETheme.ROW_HEIGHT - 4.0, AETheme.BORDER_DARK)
             gpu.state.scissor_test_set(False)
 
         # Expanded Transform Sub-rows
@@ -213,19 +243,45 @@ def _draw_layers_and_tracks(
             for prop_name in layer.properties:
                 sub_y = cursor_y - AETheme.SUB_ROW_HEIGHT
                 cursor_y = sub_y
-                if sub_y + AETheme.SUB_ROW_HEIGHT < 0.0 or sub_y > lb.top:
+                if sub_y + AETheme.SUB_ROW_HEIGHT < lb.y or sub_y > lb.top:
                     continue
 
                 _set_scissor(lb)
                 draw_rect(lb.x, sub_y, lb.w, AETheme.SUB_ROW_HEIGHT, AETheme.BG_ROW_SUB)
                 draw_line(lb.x, sub_y, lb.right, sub_y, AETheme.BORDER_DARK)
-                draw_text(prop_name, lb.x + 86.0, sub_y + 5.0, size=10, color=AETheme.TEXT_SECONDARY)
+
+                # Keyframe nav diamond + Stopwatch icon + Property Name + Blue Value
+                draw_diamond(lb.x + 22.0, sub_y + AETheme.SUB_ROW_HEIGHT * 0.5, 3.2, AETheme.TEXT_SECONDARY)
+                draw_icon_stopwatch(lb.x + 62.0, sub_y + AETheme.SUB_ROW_HEIGHT * 0.5, False)
+                draw_text(prop_name, lb.x + 74.0, sub_y + 5.0, size=10, color=AETheme.TEXT_SECONDARY)
+
+                if lb.w > 280.0:
+                    val_str = _format_subprop_value(layer, prop_name)
+                    draw_text(val_str[:22], lb.right - 135.0, sub_y + 5.0, size=10, color=AETheme.TEXT_ACCENT)
                 gpu.state.scissor_test_set(False)
 
                 _set_scissor(tb)
                 draw_rect(tb.x, sub_y, tb.w, AETheme.SUB_ROW_HEIGHT, AETheme.BG_ROW_SUB)
                 draw_line(tb.x, sub_y, tb.right, sub_y, AETheme.BORDER_DARK)
                 gpu.state.scissor_test_set(False)
+
+
+def _draw_footer(layout: TimelineLayout, settings) -> None:
+    fl = layout.footer_left
+    fr = layout.footer_right
+    draw_rect(fl.x, fl.y, fl.w, fl.h, AETheme.BG_FOOTER)
+    draw_rect(fr.x, fr.y, fr.w, fr.h, AETheme.BG_FOOTER)
+    draw_line(fl.x, fl.top, fr.right, fl.top, AETheme.BORDER_DARK)
+
+    draw_text("Toggle Switches / Modes", fl.x + 12.0, fl.y + 6.0, size=10, color=AETheme.TEXT_SECONDARY)
+
+    # AE-style zoom slider on the right footer
+    zs = layout.zoom_slider
+    cy = zs.y + zs.h * 0.5
+    draw_line(zs.x + 10.0, cy, zs.right - 10.0, cy, AETheme.BORDER_SUBTLE, width=2.0)
+    t = (settings.pixels_per_frame - 1.0) / 79.0
+    knob_x = zs.x + 10.0 + max(0.0, min(1.0, t)) * max(1.0, zs.w - 20.0)
+    draw_circle_filled(knob_x, cy, 4.0, AETheme.TEXT_PRIMARY)
 
 
 def _draw_playhead(context: bpy.types.Context, layout: TimelineLayout, settings) -> None:
@@ -238,12 +294,12 @@ def _draw_playhead(context: bpy.types.Context, layout: TimelineLayout, settings)
         return
 
     # Vertical CTI line across track body and ruler
-    draw_line(px, tb.y, px, ruler.y + 10.0, AETheme.PLAYHEAD_LINE, width=1.5)
+    draw_line(px, tb.y, px, ruler.y + 22.0, AETheme.PLAYHEAD_LINE, width=1.5)
 
-    # AE-style pentagon / shield playhead cap inside ruler
-    top_y = ruler.y + 18.0
-    mid_y = ruler.y + 10.0
-    tip_y = ruler.y + 3.0
+    # AE-style pentagon / shield playhead cap
+    top_y = ruler.y + 30.0
+    mid_y = ruler.y + 22.0
+    tip_y = ruler.y + 15.0
     half_w = 5.5
     head = (
         (px - half_w, top_y),
@@ -280,14 +336,14 @@ def draw_timeline_callback(context: bpy.types.Context) -> None:
 
     gpu.state.blend_set("ALPHA")
     try:
-        # Panel base background
         p = layout.panel
         draw_rect(p.x, p.y, p.w, p.h, AETheme.BG_PANEL)
 
-        _draw_top_bar(context, layout, settings)
+        _draw_top_left_bar(context, layout, settings)
         _draw_layer_header(layout)
-        _draw_ruler(context, layout, settings)
+        _draw_work_area_and_ruler(context, layout, settings)
         _draw_layers_and_tracks(context, layout, layers, settings)
+        _draw_footer(layout, settings)
 
         # Center Splitter
         sp = layout.splitter

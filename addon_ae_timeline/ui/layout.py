@@ -35,13 +35,17 @@ class TimelineLayout:
 
     panel: Rect
     resize_grip: Rect
-    top_bar: Rect
+    top_left_bar: Rect
     graph_toggle_btn: Rect
     layer_header: Rect
     layer_body: Rect
     splitter: Rect
+    work_area: Rect
     ruler: Rect
     track_body: Rect
+    footer_left: Rect
+    footer_right: Rect
+    zoom_slider: Rect
 
 
 def compute_layout(
@@ -51,8 +55,8 @@ def compute_layout(
     split_ratio: float,
 ) -> TimelineLayout:
     """Compute all AE Timeline panel rectangles for the current 3D Viewport region."""
-    clamped_height = clamp(panel_height, 140.0, max(140.0, region_height - 40.0))
-    clamped_split = clamp(split_ratio, 0.18, 0.65)
+    clamped_height = clamp(panel_height, 150.0, max(150.0, region_height - 40.0))
+    clamped_split = clamp(split_ratio, 0.22, 0.65)
 
     panel = Rect(0.0, 0.0, float(region_width), clamped_height)
     resize_grip = Rect(
@@ -61,41 +65,61 @@ def compute_layout(
         float(region_width),
         AETheme.RESIZE_GRIP_HEIGHT,
     )
-    top_bar_y = clamped_height - AETheme.TOP_BAR_HEIGHT
-    top_bar = Rect(0.0, top_bar_y, float(region_width), AETheme.TOP_BAR_HEIGHT)
 
-    btn_w = 96.0
-    btn_h = 20.0
-    graph_toggle_btn = Rect(
-        max(8.0, float(region_width) - btn_w - 10.0),
-        top_bar_y + (AETheme.TOP_BAR_HEIGHT - btn_h) * 0.5,
-        btn_w,
-        btn_h,
-    )
-
-    body_top = top_bar_y
-    ruler_y = body_top - AETheme.RULER_HEIGHT
     left_w = round(float(region_width) * clamped_split)
     splitter_w = AETheme.SPLITTER_WIDTH
     right_x = left_w + splitter_w
     right_w = max(40.0, float(region_width) - right_x)
 
-    layer_header = Rect(0.0, ruler_y, left_w, AETheme.RULER_HEIGHT)
-    layer_body = Rect(0.0, 0.0, left_w, max(0.0, ruler_y))
-    splitter = Rect(left_w, 0.0, splitter_w, body_top)
-    ruler = Rect(right_x, ruler_y, right_w, AETheme.RULER_HEIGHT)
-    track_body = Rect(right_x, 0.0, right_w, max(0.0, ruler_y))
+    # Top header height = TOP_BAR_HEIGHT (36) + LAYER_HEADER_HEIGHT (22) = 58px
+    header_total_h = AETheme.TOP_BAR_HEIGHT + AETheme.LAYER_HEADER_HEIGHT
+    body_top_y = max(AETheme.FOOTER_HEIGHT, clamped_height - header_total_h)
+    body_h = max(0.0, body_top_y - AETheme.FOOTER_HEIGHT)
+
+    # Left top bar & layer header
+    top_left_y = clamped_height - AETheme.TOP_BAR_HEIGHT
+    top_left_bar = Rect(0.0, top_left_y, left_w, AETheme.TOP_BAR_HEIGHT)
+    layer_header = Rect(0.0, body_top_y, left_w, AETheme.LAYER_HEADER_HEIGHT)
+
+    # Graph Editor icon button at the right end of top_left_bar (next to splitter)
+    btn_size = 22.0
+    graph_toggle_btn = Rect(
+        max(4.0, left_w - btn_size - 6.0),
+        top_left_y + (AETheme.TOP_BAR_HEIGHT - btn_size) * 0.5,
+        btn_size,
+        btn_size,
+    )
+
+    # Right work area + time ruler aligned with left header_total_h
+    work_area_y = clamped_height - AETheme.WORK_AREA_HEIGHT
+    work_area = Rect(right_x, work_area_y, right_w, AETheme.WORK_AREA_HEIGHT)
+    ruler = Rect(right_x, body_top_y, right_w, header_total_h - AETheme.WORK_AREA_HEIGHT)
+
+    # Bodies & splitter
+    layer_body = Rect(0.0, AETheme.FOOTER_HEIGHT, left_w, body_h)
+    track_body = Rect(right_x, AETheme.FOOTER_HEIGHT, right_w, body_h)
+    splitter = Rect(left_w, AETheme.FOOTER_HEIGHT, splitter_w, clamped_height - AETheme.FOOTER_HEIGHT)
+
+    # Footer
+    footer_left = Rect(0.0, 0.0, left_w, AETheme.FOOTER_HEIGHT)
+    footer_right = Rect(right_x, 0.0, right_w, AETheme.FOOTER_HEIGHT)
+    zoom_w = min(130.0, max(60.0, right_w * 0.25))
+    zoom_slider = Rect(right_x + 12.0, 3.0, zoom_w, AETheme.FOOTER_HEIGHT - 6.0)
 
     return TimelineLayout(
         panel=panel,
         resize_grip=resize_grip,
-        top_bar=top_bar,
+        top_left_bar=top_left_bar,
         graph_toggle_btn=graph_toggle_btn,
         layer_header=layer_header,
         layer_body=layer_body,
         splitter=splitter,
+        work_area=work_area,
         ruler=ruler,
         track_body=track_body,
+        footer_left=footer_left,
+        footer_right=footer_right,
+        zoom_slider=zoom_slider,
     )
 
 
@@ -107,10 +131,12 @@ def hit_test_zone(px: float, py: float, layout: TimelineLayout) -> str:
         return "RESIZE_GRIP"
     if layout.graph_toggle_btn.contains(px, py):
         return "GRAPH_TOGGLE"
-    if layout.top_bar.contains(px, py):
-        return "TOP_BAR"
+    if layout.top_left_bar.contains(px, py):
+        return "TOP_LEFT_BAR"
     if layout.splitter.contains(px, py):
         return "SPLITTER"
+    if layout.work_area.contains(px, py):
+        return "WORK_AREA"
     if layout.ruler.contains(px, py):
         return "RULER"
     if layout.layer_header.contains(px, py):
@@ -119,4 +145,6 @@ def hit_test_zone(px: float, py: float, layout: TimelineLayout) -> str:
         return "LAYER_BODY"
     if layout.track_body.contains(px, py):
         return "TRACK_BODY"
+    if layout.footer_left.contains(px, py) or layout.footer_right.contains(px, py):
+        return "FOOTER"
     return "PANEL"

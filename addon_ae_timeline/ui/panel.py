@@ -1,8 +1,24 @@
-"""Blender N-Panel sidebar UI for toggling and configuring AE Timeline."""
+"""Blender 3D Viewport Header button and N-Panel sidebar UI for AE Timeline."""
 
 from __future__ import annotations
 
 import bpy
+
+
+def draw_view3d_header_button(self, context: bpy.types.Context) -> None:
+    """Append a quick AE Timeline toggle button to the 3D Viewport header."""
+    scene = getattr(context, "scene", None)
+    if scene is None or not hasattr(scene, "ae_timeline"):
+        return
+    settings = scene.ae_timeline
+    layout = self.layout
+    row = layout.row(align=True)
+    row.operator(
+        "ae_timeline.toggle_timeline",
+        text="AE Timeline",
+        icon="TIME",
+        depress=settings.is_active,
+    )
 
 
 class AE_TIMELINE_PT_sidebar(bpy.types.Panel):
@@ -35,7 +51,9 @@ class AE_TIMELINE_PT_sidebar(bpy.types.Panel):
 
 def register() -> None:
     bpy.utils.register_class(AE_TIMELINE_PT_sidebar)
+    bpy.types.VIEW3D_HT_header.append(draw_view3d_header_button)
 
 
 def unregister() -> None:
+    bpy.types.VIEW3D_HT_header.remove(draw_view3d_header_button)
     bpy.utils.unregister_class(AE_TIMELINE_PT_sidebar)

@@ -6,51 +6,58 @@ RGBA = tuple[float, float, float, float]
 
 
 class AETheme:
-    """Color constants and sizing metrics for the AE Timeline UI."""
+    """Color constants and sizing metrics matching After Effects' dark timeline."""
 
     # Backgrounds
-    BG_PANEL: RGBA = (0.137, 0.137, 0.137, 0.96)       # #232323
-    BG_HEADER: RGBA = (0.106, 0.106, 0.106, 0.98)      # #1B1B1B
+    BG_PANEL: RGBA = (0.114, 0.114, 0.114, 0.97)       # #1D1D1D
+    BG_HEADER: RGBA = (0.141, 0.141, 0.141, 0.98)      # #242424
+    BG_INPUT: RGBA = (0.086, 0.086, 0.086, 1.0)        # #161616
     BG_RULER: RGBA = (0.118, 0.118, 0.118, 0.98)       # #1E1E1E
-    BG_ROW_EVEN: RGBA = (0.149, 0.149, 0.149, 0.95)    # #262626
-    BG_ROW_ODD: RGBA = (0.165, 0.165, 0.165, 0.95)     # #2A2A2A
-    BG_ROW_SUB: RGBA = (0.125, 0.125, 0.125, 0.95)     # #202020
-    BG_ROW_SELECTED: RGBA = (0.180, 0.255, 0.345, 0.95)
-    BG_ROW_HOVER: RGBA = (0.200, 0.200, 0.215, 0.95)
+    BG_ROW_EVEN: RGBA = (0.137, 0.137, 0.137, 0.96)    # #232323
+    BG_ROW_ODD: RGBA = (0.153, 0.153, 0.153, 0.96)     # #272727
+    BG_ROW_SUB: RGBA = (0.118, 0.118, 0.118, 0.96)     # #1E1E1E
+    BG_ROW_SELECTED: RGBA = (0.176, 0.243, 0.325, 0.96)
+    BG_ROW_HOVER: RGBA = (0.188, 0.188, 0.200, 0.96)
+    BG_FOOTER: RGBA = (0.110, 0.110, 0.110, 0.98)
 
     # Borders & Dividers
-    BORDER_DARK: RGBA = (0.070, 0.070, 0.070, 1.0)     # #121212
+    BORDER_DARK: RGBA = (0.065, 0.065, 0.065, 1.0)     # #101010
     BORDER_SUBTLE: RGBA = (0.220, 0.220, 0.220, 1.0)   # #383838
-    SPLITTER: RGBA = (0.090, 0.090, 0.090, 1.0)
+    SPLITTER: RGBA = (0.075, 0.075, 0.075, 1.0)
     SPLITTER_HOVER: RGBA = (0.290, 0.620, 1.000, 0.85)
 
     # Ruler & Work Area
-    TICK_MAJOR: RGBA = (0.450, 0.450, 0.450, 1.0)
-    TICK_MINOR: RGBA = (0.270, 0.270, 0.270, 1.0)
-    GRID_VERTICAL: RGBA = (0.200, 0.200, 0.200, 0.35)
-    WORK_AREA_BG: RGBA = (0.230, 0.230, 0.230, 0.85)
+    TICK_MAJOR: RGBA = (0.480, 0.480, 0.480, 1.0)
+    TICK_MINOR: RGBA = (0.290, 0.290, 0.290, 1.0)
+    GRID_VERTICAL: RGBA = (0.210, 0.210, 0.210, 0.35)
+    WORK_AREA_TRACK: RGBA = (0.095, 0.095, 0.095, 1.0)
+    WORK_AREA_BG: RGBA = (0.310, 0.310, 0.310, 0.95)
     WORK_AREA_HANDLE: RGBA = (0.290, 0.620, 1.000, 1.0)
+    CACHE_GREEN: RGBA = (0.255, 0.686, 0.294, 0.95)     # AE green RAM cache line
 
     # Playhead / CTI (AE Blue)
     PLAYHEAD: RGBA = (0.243, 0.608, 1.000, 1.0)        # #3E9BFF
-    PLAYHEAD_LINE: RGBA = (0.243, 0.608, 1.000, 0.85)
+    PLAYHEAD_LINE: RGBA = (0.243, 0.608, 1.000, 0.90)
 
     # Text
-    TEXT_PRIMARY: RGBA = (0.820, 0.820, 0.820, 1.0)
-    TEXT_SECONDARY: RGBA = (0.560, 0.560, 0.560, 1.0)
-    TEXT_MUTED: RGBA = (0.400, 0.400, 0.400, 1.0)
+    TEXT_PRIMARY: RGBA = (0.830, 0.830, 0.830, 1.0)
+    TEXT_SECONDARY: RGBA = (0.580, 0.580, 0.580, 1.0)
+    TEXT_MUTED: RGBA = (0.420, 0.420, 0.420, 1.0)
     TEXT_ACCENT: RGBA = (0.290, 0.639, 1.000, 1.0)     # #4AA3FF
 
     # Buttons / Switches
-    BTN_BG: RGBA = (0.200, 0.200, 0.200, 1.0)
-    BTN_ACTIVE: RGBA = (0.243, 0.540, 0.880, 1.0)
-    EYE_ON: RGBA = (0.780, 0.780, 0.780, 1.0)
-    EYE_OFF: RGBA = (0.300, 0.300, 0.300, 1.0)
+    BTN_BG: RGBA = (0.180, 0.180, 0.180, 1.0)
+    BTN_ACTIVE: RGBA = (0.200, 0.450, 0.780, 1.0)
+    EYE_ON: RGBA = (0.800, 0.800, 0.800, 1.0)
+    EYE_OFF: RGBA = (0.280, 0.280, 0.280, 1.0)
 
-    # Layout Metrics (px)
-    TOP_BAR_HEIGHT: float = 28.0
-    RULER_HEIGHT: float = 34.0
+    # Layout Metrics (px) matching AE proportions
+    TOP_BAR_HEIGHT: float = 36.0
+    LAYER_HEADER_HEIGHT: float = 22.0
+    WORK_AREA_HEIGHT: float = 16.0
+    RULER_HEIGHT: float = 42.0       # WORK_AREA_HEIGHT + tick area = TOP_BAR_HEIGHT + LAYER_HEADER_HEIGHT (58px)
+    FOOTER_HEIGHT: float = 22.0
     ROW_HEIGHT: float = 22.0
     SUB_ROW_HEIGHT: float = 20.0
     SPLITTER_WIDTH: float = 4.0
-    RESIZE_GRIP_HEIGHT: float = 6.0
+    RESIZE_GRIP_HEIGHT: float = 5.0
