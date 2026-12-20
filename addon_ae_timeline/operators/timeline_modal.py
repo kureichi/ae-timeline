@@ -5,22 +5,34 @@ from __future__ import annotations
 import bpy
 
 from ..core.keyframe_model import (
+    PROP_SPECS,
     clear_property_keyframes,
     delete_property_keyframe,
+    format_value_components,
     get_all_layer_keyframes,
     get_property_keyframes,
+    get_property_values,
     insert_property_keyframe,
     move_property_keyframe,
+    set_property_value,
 )
 from ..core.layer_model import TRANSFORM_PROPERTIES, collect_scene_layers
 from ..core.state import get_runtime_state
 from ..core.time_math import clamp, frame_to_x, x_to_frame
 from ..properties.timeline_props import ensure_object_ae_range, sync_scene_layer_visibility
-from ..ui.layout import bar_hit_mode, compute_layout, cursor_for_zone, hit_test_zone
+from ..ui.gpu_primitives import measure_text_width
+from ..ui.layout import bar_hit_mode, compute_layout, cursor_for_zone, hit_test_zone, value_field_spans
 from ..ui.renderer import draw_timeline_callback
 from ..ui.theme import AETheme
 
 _ADDON_KEYMAPS: list[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem]] = []
+
+_MOUSE_EVENT_TYPES = {
+    "MOUSEMOVE", "INBETWEEN_MOUSEMOVE", "LEFTMOUSE", "RIGHTMOUSE", "MIDDLEMOUSE",
+    "WHEELUPMOUSE", "WHEELDOWNMOUSE", "WHEELINMOUSE", "WHEELOUTMOUSE",
+    "TRACKPADPAN", "TRACKPADZOOM", "MOUSEROTATE", "WINDOW_DEACTIVATE",
+}
+_VALUE_EDIT_CHARS = "0123456789.,-+"
 
 _AE_PROP_SHORTCUTS: dict[str, str] = {
     "P": "Position",
@@ -110,6 +122,24 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         mx = float(event.mouse_region_x)
         my = float(event.mouse_region_y)
 
+        # Typing a property value (click on a blue number): swallow the keyboard
+        if state.editing_value is not None:
+            if event.type == "LEFTMOUSE" and event.value == "PRESS":
+                self._commit_value_edit(context)  # then handle the click normally
+            elif event.type not in _MOUSE_EVENT_TYPES and not event.type.startswith("TIMER"):
+                if event.value == "PRESS":
+                    if event.type == "ESC":
+                        state.editing_value = None
+                        state.edit_text = ""
+                    elif event.type in {"RET", "NUMPAD_ENTER", "TAB"}:
+                        self._commit_value_edit(context)
+                    elif event.type == "BACK_SPACE":
+                        state.edit_text = state.edit_text[:-1]
+                    elif event.unicode and event.unicode in _VALUE_EDIT_CHARS:
+                        state.edit_text += "." if event.unicode == "," else event.unicode
+                    _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+
         # Handle active drag states first
         if state.is_scrubbing:
             if event.type == "MOUSEMOVE":
@@ -144,6 +174,35 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             if event.type == "LEFTMOUSE" and event.value == "RELEASE":
                 state.is_dragging_keyframes = False
                 state.drag_kf_last_delta = 0
+                return {"RUNNING_MODAL"}
+
+        if state.is_dragging_value:
+            if event.type == "MOUSEMOVE":
+                layer_name, prop_name, comp = state.value_target
+                obj = scene.objects.get(layer_name)
+                dx = mx - state.value_start_x
+                if abs(dx) >= 3.0:
+                    state.value_moved = True
+                if state.value_moved and obj is not None:
+                    multiplier = 10.0 if event.shift else (0.1 if event.ctrl else 1.0)
+                    step = PROP_SPECS[prop_name].step * multiplier
+                    self._apply_value(context, obj, prop_name, comp, state.value_start + dx * step)
+                    _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+            if event.type == "LEFTMOUSE" and event.value == "RELEASE":
+                layer_name, prop_name, comp = state.value_target
+                state.is_dragging_value = False
+                if state.value_moved:
+                    self._undo_push("AE Timeline: Edit Value")
+                else:
+                    # A plain click opens the text field
+                    obj = scene.objects.get(layer_name)
+                    values = get_property_values(obj, prop_name) if obj is not None else None
+                    if values is not None:
+                        state.editing_value = (layer_name, prop_name, comp)
+                        state.edit_text = f"{values[comp]:.{PROP_SPECS[prop_name].decimals}f}"
+                state.value_target = None
+                _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
         if state.is_box_selecting:
@@ -244,9 +303,20 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 state.hovered_layer_name = hovered_layer
             else:
                 state.hovered_layer_name = None
+            hovered_value = None
+            if zone == "LAYER_BODY" and state.hovered_layer_name and hovered_prop is not None:
+                hover_obj = scene.objects.get(state.hovered_layer_name)
+                comp = self._value_field_at(hover_obj, hovered_prop, mx, layout) if hover_obj is not None else None
+                if comp is not None:
+                    hovered_value = (state.hovered_layer_name, hovered_prop, comp)
+            if hovered_value != state.hovered_value:
+                state.hovered_value = hovered_value
+                _tag_redraw_view3d(context)
             self._set_cursor(
                 context,
-                self._hover_cursor_kind(context, zone, state.hovered_layer_name, hovered_prop, layout, settings, mx),
+                "SCROLL_X"
+                if hovered_value is not None
+                else self._hover_cursor_kind(context, zone, state.hovered_layer_name, hovered_prop, layout, settings, mx),
             )
             if state.hovered_zone != prev_zone or state.hovered_layer_name != prev_layer:
                 _tag_redraw_view3d(context)
@@ -344,6 +414,60 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             return {"RUNNING_MODAL"}
 
         return {"PASS_THROUGH"}
+
+    def _undo_push(self, message: str) -> None:
+        try:
+            bpy.ops.ed.undo_push(message=message)
+        except RuntimeError:
+            pass
+
+    def _value_field_at(self, obj: bpy.types.Object, prop_name: str, mx: float, layout) -> int | None:
+        """Index of the blue value component under mx in a property row, or None."""
+        if layout.layer_body.w <= 280.0:
+            return None
+        values = get_property_values(obj, prop_name)
+        if values is None:
+            return None
+        texts = format_value_components(prop_name, values)
+        spans = value_field_spans(
+            texts, layout.layer_body.right - AETheme.VALUE_COL_WIDTH, lambda t: measure_text_width(t, 10)
+        )
+        for i, (x0, x1) in enumerate(spans):
+            if x0 - 3.0 <= mx <= x1 + 3.0:
+                return i
+        return None
+
+    def _apply_value(
+        self,
+        context: bpy.types.Context,
+        obj: bpy.types.Object,
+        prop_name: str,
+        comp: int,
+        value: float,
+    ) -> None:
+        """Write a property value; with the stopwatch on, also key it at the current frame."""
+        if not set_property_value(obj, prop_name, comp, value):
+            return
+        if get_property_keyframes(obj, prop_name):
+            insert_property_keyframe(obj, prop_name, int(context.scene.frame_current))
+        obj.update_tag()
+
+    def _commit_value_edit(self, context: bpy.types.Context) -> None:
+        state = get_runtime_state()
+        target, text = state.editing_value, state.edit_text
+        state.editing_value = None
+        state.edit_text = ""
+        if target is None:
+            return
+        try:
+            value = float(text)
+        except ValueError:
+            return
+        layer_name, prop_name, comp = target
+        obj = context.scene.objects.get(layer_name)
+        if obj is not None:
+            self._apply_value(context, obj, prop_name, comp, value)
+            self._undo_push("AE Timeline: Edit Value")
 
     def _set_cursor(self, context: bpy.types.Context, kind: str) -> None:
         """Apply a window modal cursor ("MOVE_X", "MOVE_Y") or restore the default with ""."""
@@ -637,6 +761,16 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                     }
                 else:
                     insert_property_keyframe(obj, prop_name, current_frame)
+                return
+
+            # Blue value number: drag to scrub, click to type
+            comp = self._value_field_at(obj, prop_name, mx, layout)
+            if comp is not None:
+                state.is_dragging_value = True
+                state.value_target = (layer_name, prop_name, comp)
+                state.value_start_x = mx
+                state.value_start = get_property_values(obj, prop_name)[comp]
+                state.value_moved = False
                 return
 
             # Property name / value area: select the property row (shift = toggle)
