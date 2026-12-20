@@ -17,6 +17,12 @@ class TimelineRuntimeState:
     is_dragging_splitter: bool = False
     is_resizing_height: bool = False
     is_dragging_keyframes: bool = False
+    is_box_selecting: bool = False
+    box_zone: str = ""
+    box_start_x: float = 0.0
+    box_start_y: float = 0.0
+    box_end_x: float = 0.0
+    box_end_y: float = 0.0
 
     # Layer duration bar drag state ("MOVE", "TRIM_IN", "TRIM_OUT", or None)
     drag_bar_layer: str | None = None
@@ -47,6 +53,8 @@ class TimelineRuntimeState:
         self.is_dragging_splitter = False
         self.is_resizing_height = False
         self.is_dragging_keyframes = False
+        self.is_box_selecting = False
+        self.box_zone = ""
         self.drag_kf_last_delta = 0
         self.drag_bar_layer = None
         self.drag_bar_mode = None
