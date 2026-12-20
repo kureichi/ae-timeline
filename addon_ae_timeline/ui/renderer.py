@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import bpy
 import gpu
 
@@ -35,6 +37,7 @@ from .gpu_primitives import (
     draw_icon_stopwatch,
     draw_line,
     draw_poly_filled,
+    draw_polyline,
     draw_rect,
     draw_rect_gradient_v,
     draw_rect_outline,
@@ -418,6 +421,142 @@ def _draw_playhead(context: bpy.types.Context, layout: TimelineLayout, settings)
     draw_poly_filled(head, AETheme.PLAYHEAD)
 
 
+def _curve_color(channel, selected: bool) -> tuple[float, float, float, float]:
+    """AE value-graph colors: X red, Y green, Z blue; single-dimension properties are red."""
+    if channel.ndims <= 1:
+        base = AETheme.GRAPH_CURVE_X
+    else:
+        base = (AETheme.GRAPH_CURVE_X, AETheme.GRAPH_CURVE_Y, AETheme.GRAPH_CURVE_Z)[min(channel.comp, 2)]
+    k = 1.0 if selected else 0.62
+    return (base[0] * k, base[1] * k, base[2] * k, 1.0)
+
+
+def _dashed_h(x1: float, x2: float, y: float, color, dash: float = 3.0, gap: float = 3.0) -> None:
+    """Dotted horizontal line (curve extrapolation before the first / after the last key)."""
+    if x2 <= x1:
+        return
+    verts = []
+    x = x1
+    while x < x2:
+        verts.extend(((x, y), (min(x + dash, x2), y)))
+        x += dash + gap
+    draw_segments(verts, color, width=1.0)
+
+
+def _draw_graph_editor(context: bpy.types.Context, layout: TimelineLayout, settings) -> None:
+    """After Effects-style value graph that replaces the layer bars in the track area."""
+    state = get_runtime_state()
+    scene = context.scene
+    tb = layout.track_body
+    ppf = settings.pixels_per_frame
+    scroll_x = settings.scroll_x
+
+    _set_scissor(tb)
+    draw_rect(tb.x, tb.y, tb.w, tb.h, AETheme.BG_GRAPH)
+
+    # Everything outside the work area (comp duration) is darker
+    ws = frame_to_x(scene.frame_start, tb.x, scroll_x, ppf)
+    we = frame_to_x(scene.frame_end, tb.x, scroll_x, ppf)
+    if ws > tb.x:
+        draw_rect(tb.x, tb.y, min(ws, tb.right) - tb.x, tb.h, AETheme.BG_GRAPH_OUTSIDE)
+    if we < tb.right:
+        left = max(we, tb.x)
+        draw_rect(left, tb.y, tb.right - left, tb.h, AETheme.BG_GRAPH_OUTSIDE)
+
+    # Vertical frame grid
+    lo, hi = visible_frame_range(tb.x, tb.w, scroll_x, ppf)
+    major_step, _ = compute_ruler_step(ppf)
+    first = max(0, (max(0, lo) // major_step) * major_step)
+    verts = []
+    for f in range(first, hi + 1, major_step):
+        gx = frame_to_x(f, tb.x, scroll_x, ppf)
+        verts.extend(((gx, tb.y), (gx, tb.top)))
+    draw_segments(verts, AETheme.GRAPH_GRID)
+
+    channels = collect_graph_channels(
+        scene,
+        shown_properties(state.selected_props, state.selected_keyframes),
+        state.selected_keyframes,
+        float(lo),
+        float(hi),
+        ppf,
+    )
+    if not channels:
+        draw_text("Select a property or keyframe to show its graph", tb.x + 14.0, tb.y + tb.h * 0.5, size=11, color=AETheme.TEXT_MUTED)
+        gpu.state.scissor_test_set(False)
+        return
+
+    view = resolve_view(channels, state.graph_view_lock)
+    plot_y, plot_h = plot_area(tb.y, tb.h)
+
+    def to_x(frame: float) -> float:
+        return frame_to_x(frame, tb.x, scroll_x, ppf)
+
+    def to_y(value: float) -> float:
+        return view.to_y(value, plot_y, plot_h)
+
+    # Horizontal value grid + axis labels
+    suffix = PROP_SPECS[channels[0].prop].suffix
+    grid_verts = []
+    labels = []
+    for v in nice_grid_values(view.vmin, view.vmax):
+        gy = to_y(v)
+        grid_verts.extend(((tb.x, gy), (tb.right, gy)))
+        labels.append((format_axis_value(v) + suffix, gy))
+    draw_segments(grid_verts, AETheme.GRAPH_GRID)
+    for text, gy in labels:
+        draw_text(text, tb.x + 6.0, gy + 3.0, size=10, color=AETheme.GRAPH_AXIS_TEXT)
+
+    # Curves (+ dotted extrapolation)
+    for ch in channels:
+        col = _curve_color(ch, ch.selected)
+        if len(ch.samples) >= 2:
+            draw_polyline([(to_x(f), to_y(v)) for f, v in ch.samples], col, width=2.6 if ch.selected else 1.6)
+        first_key = min(ch.keys, key=lambda k: k.frame)
+        last_key = max(ch.keys, key=lambda k: k.frame)
+        _dashed_h(tb.x, to_x(first_key.frame), to_y(first_key.value), col)
+        _dashed_h(to_x(last_key.frame), tb.right, to_y(last_key.value), col)
+
+    # Bezier handles of selected keys, then keyframe points
+    for ch in channels:
+        for key in ch.keys:
+            if key.selected and key.interpolation == "BEZIER":
+                kx, ky = to_x(key.frame), to_y(key.value)
+                for hx, hy in (key.hl, key.hr):
+                    px, py = to_x(hx), to_y(hy)
+                    draw_line(kx, ky, px, py, AETheme.GRAPH_HANDLE, width=1.4)
+                    draw_circle_filled(px, py, 2.6, AETheme.GRAPH_HANDLE)
+    for ch in channels:
+        for key in ch.keys:
+            kx, ky = to_x(key.frame), to_y(key.value)
+            if kx < tb.x - 8.0 or kx > tb.right + 8.0:
+                continue
+            if key.selected:
+                draw_rect(kx - 3.5, ky - 3.5, 7.0, 7.0, AETheme.GRAPH_HANDLE)
+            else:
+                draw_rect(kx - 3.5, ky - 3.5, 7.0, 7.0, AETheme.GRAPH_KEY_FILL)
+                draw_rect_outline(kx - 3.5, ky - 3.5, 7.0, 7.0, AETheme.GRAPH_KEY_BORDER)
+
+    # Transform box around two or more selected keys (8 white handles + center target)
+    box = screen_box(selected_screen_points(channels, to_x, to_y))
+    if box is not None:
+        x1, y1, x2, y2 = box
+        draw_rect(x1, y1, x2 - x1, y2 - y1, AETheme.GRAPH_BOX_FILL)
+        draw_rect_outline(x1, y1, x2 - x1, y2 - y1, AETheme.GRAPH_BOX_BORDER)
+        for hx, hy in box_handle_points(box).values():
+            draw_rect(hx - 3.0, hy - 3.0, 6.0, 6.0, AETheme.GRAPH_BOX_HANDLE)
+        cx, cy = (x1 + x2) * 0.5, (y1 + y2) * 0.5
+        ring = [(cx + math.cos(a * math.pi / 6.0) * 4.5, cy + math.sin(a * math.pi / 6.0) * 4.5) for a in range(13)]
+        draw_polyline(ring, AETheme.GRAPH_BOX_HANDLE, width=1.2)
+        draw_segments(
+            ((cx - 7.0, cy), (cx - 2.5, cy), (cx + 2.5, cy), (cx + 7.0, cy),
+             (cx, cy - 7.0), (cx, cy - 2.5), (cx, cy + 2.5), (cx, cy + 7.0)),
+            AETheme.GRAPH_BOX_HANDLE,
+            width=1.2,
+        )
+    gpu.state.scissor_test_set(False)
+
+
 def draw_timeline_callback(context: bpy.types.Context) -> None:
     """SpaceView3D POST_PIXEL draw handler for the AE Timeline."""
     scene = getattr(context, "scene", None)
@@ -450,6 +589,8 @@ def draw_timeline_callback(context: bpy.types.Context) -> None:
         _draw_layer_header(layout)
         _draw_work_area_and_ruler(context, layout, settings)
         _draw_layers_and_tracks(context, layout, layers, settings)
+        if settings.show_graph_editor:
+            _draw_graph_editor(context, layout, settings)
         _draw_footer(layout, settings)
 
         # Center Splitter
