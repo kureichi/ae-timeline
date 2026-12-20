@@ -96,7 +96,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         # Handle active drag states first
         if state.is_scrubbing:
             if event.type == "MOUSEMOVE":
-                frame = int(round(x_to_frame(mx, layout.ruler.x, settings.scroll_x, settings.pixels_per_frame)))
+                frame = max(0, int(round(x_to_frame(mx, layout.ruler.x, settings.scroll_x, settings.pixels_per_frame))))
                 scene.frame_set(frame)
                 sync_scene_layer_visibility(scene)
                 _tag_redraw_view3d(context)
@@ -235,7 +235,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
 
             if zone in {"RULER", "WORK_AREA"}:
                 state.is_scrubbing = True
-                frame = int(round(x_to_frame(mx, layout.ruler.x, settings.scroll_x, settings.pixels_per_frame)))
+                frame = max(0, int(round(x_to_frame(mx, layout.ruler.x, settings.scroll_x, settings.pixels_per_frame))))
                 scene.frame_set(frame)
                 sync_scene_layer_visibility(scene)
                 _tag_redraw_view3d(context)
@@ -307,6 +307,11 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         obj = context.scene.objects.get(layer_name)
         if obj is None:
             return
+
+        # Select & activate layer immediately when clicked in timeline track
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        context.view_layer.objects.active = obj
 
         frame_in, frame_out = ensure_object_ae_range(obj, context.scene)
         bar_x1 = frame_to_x(frame_in, layout.track_body.x, settings.scroll_x, settings.pixels_per_frame)
