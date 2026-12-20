@@ -522,7 +522,9 @@ def _draw_graph_editor(context: bpy.types.Context, layout: TimelineLayout, setti
         for key in ch.keys:
             if key.selected and key.interpolation == "BEZIER":
                 kx, ky = to_x(key.frame), to_y(key.value)
-                for hx, hy in (key.hl, key.hr):
+                for (hx, hy), shown in ((key.hl, key.has_left), (key.hr, key.has_right)):
+                    if not shown:
+                        continue
                     px, py = to_x(hx), to_y(hy)
                     draw_line(kx, ky, px, py, AETheme.GRAPH_HANDLE, width=1.4)
                     draw_circle_filled(px, py, 2.6, AETheme.GRAPH_HANDLE)

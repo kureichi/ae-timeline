@@ -28,6 +28,8 @@ class GraphKey:
     interpolation: str
     point_index: int
     selected: bool
+    has_left: bool = True   # False on the first key: no segment before it
+    has_right: bool = True  # False on the last key: no segment after it
 
 
 @dataclass
@@ -116,6 +118,8 @@ def collect_graph_channels(
                         selected=(layer, prop, frame) in selected_keyframes,
                     )
                 )
+            ch.keys[0].has_left = False
+            ch.keys[-1].has_right = False
             if pixels_per_frame > 0.0 and len(ch.keys) >= 2:
                 first = min(k.frame for k in ch.keys)
                 last = max(k.frame for k in ch.keys)
@@ -210,8 +214,8 @@ def hit_handle(
         for key in ch.keys:
             if not key.selected or key.interpolation != "BEZIER":
                 continue
-            for side, (hx, hy) in (("L", key.hl), ("R", key.hr)):
-                if math.hypot(mx - to_x(hx), my - to_y(hy)) <= radius:
+            for side, (hx, hy), shown in (("L", key.hl, key.has_left), ("R", key.hr, key.has_right)):
+                if shown and math.hypot(mx - to_x(hx), my - to_y(hy)) <= radius:
                     return ch, key, side
     return None
 
@@ -392,8 +396,15 @@ def set_key_handle(
     key_x = float(kp.co.x)
     x = max(frame_x, key_x) if side == "R" else min(frame_x, key_x)
     kp.interpolation = "BEZIER"
-    kp.handle_left_type = "ALIGNED"
-    kp.handle_right_type = "ALIGNED"
+    # Broken (FREE) handles stay independent; otherwise keep them aligned.
+    if "FREE" not in (kp.handle_left_type, kp.handle_right_type):
+        kp.handle_left_type = "ALIGNED"
+        kp.handle_right_type = "ALIGNED"
+    # Blender re-aligns the *unselected* handle to the selected one on update(); mark the dragged
+    # side as selected, otherwise a dragged left handle is snapped back to the right handle.
+    kp.select_control_point = False
+    kp.select_left_handle = side == "L"
+    kp.select_right_handle = side == "R"
     value = display_y / channel.scale
     if side == "R":
         kp.handle_right = (x, value)
