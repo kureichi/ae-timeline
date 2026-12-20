@@ -18,6 +18,11 @@ class AETimelineObjectSettings(bpy.types.PropertyGroup):
         description="AE-style layer visibility switch (eye icon)",
         default=True,
     )
+    separate_position: BoolProperty(
+        name="Separate Dimensions",
+        description="Show Position as independent X / Y / Z Position properties (After Effects)",
+        default=False,
+    )
     frame_in: IntProperty(
         name="In Frame",
         description="Start frame where this layer becomes visible",

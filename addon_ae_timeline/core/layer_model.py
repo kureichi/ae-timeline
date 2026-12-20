@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from .keyframe_model import KeyframeMarker
+from .keyframe_model import PROP_SPECS, KeyframeMarker, expand_property_names, get_property_values
 
 if TYPE_CHECKING:
     import bpy
@@ -49,6 +49,8 @@ class LayerItem:
     expanded: bool = False
     properties: tuple[str, ...] = field(default_factory=lambda: TRANSFORM_PROPERTIES)
     keyframes: dict[str, list[KeyframeMarker]] = field(default_factory=dict)
+    values: dict[str, tuple[float, ...]] = field(default_factory=dict)  # displayed (scaled) values
+    separate_position: bool = False
 
 
 def _label_color_for_type(obj_type: str) -> tuple[float, float, float, float]:
@@ -90,7 +92,12 @@ def collect_scene_layers(
         ae = obj.ae_timeline
         rot = obj.rotation_euler
         is_selected = (obj.name in selected_set) or obj.select_get()
-        shown_props = props_map.get(obj.name, TRANSFORM_PROPERTIES)
+        separate = bool(ae.separate_position)
+        shown_props = expand_property_names(props_map.get(obj.name, TRANSFORM_PROPERTIES), separate)
+        values = {}
+        for prop_name in shown_props:
+            if prop_name in PROP_SPECS:
+                values[prop_name] = get_property_values(obj, prop_name)
         layers.append(
             LayerItem(
                 index=idx,
@@ -109,6 +116,8 @@ def collect_scene_layers(
                 expanded=(obj.name in expanded_set),
                 properties=shown_props,
                 keyframes=get_all_layer_keyframes(obj),
+                values=values,
+                separate_position=separate,
             )
         )
     return layers

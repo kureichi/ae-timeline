@@ -2,18 +2,45 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import bpy
 
-PROP_TO_DATA_PATH: dict[str, str] = {
-    "Position": "location",
-    "Scale": "scale",
-    "Rotation": "rotation_euler",
-    "Opacity": "color",
+_VALID_INTERP = {"LINEAR", "BEZIER", "CONSTANT"}
+
+
+@dataclass(frozen=True)
+class PropSpec:
+    """Maps one AE property row onto Blender data channels and its display format."""
+
+    data_path: str
+    indices: tuple[int, ...]
+    scale: float = 1.0       # displayed value = raw value * scale
+    decimals: int = 1
+    suffix: str = ""
+    step: float = 1.0        # displayed units changed per dragged pixel
+    min_raw: float | None = None
+    max_raw: float | None = None
+
+
+_DEG = math.degrees(1.0)
+
+PROP_SPECS: dict[str, PropSpec] = {
+    "Position": PropSpec("location", (0, 1, 2), 1.0, 2, "", 0.05),
+    "X Position": PropSpec("location", (0,), 1.0, 2, "", 0.05),
+    "Y Position": PropSpec("location", (1,), 1.0, 2, "", 0.05),
+    "Z Position": PropSpec("location", (2,), 1.0, 2, "", 0.05),
+    "Scale": PropSpec("scale", (0, 1, 2), 100.0, 1, "%", 1.0),
+    "Rotation": PropSpec("rotation_euler", (0, 1, 2), _DEG, 1, "\u00b0", 1.0),
+    "Opacity": PropSpec("color", (3,), 100.0, 1, "%", 1.0, 0.0, 1.0),
 }
+
+PROP_TO_DATA_PATH: dict[str, str] = {name: spec.data_path for name, spec in PROP_SPECS.items()}
+
+SEPARATED_POSITION: tuple[str, ...] = ("X Position", "Y Position", "Z Position")
 
 
 @dataclass(frozen=True)
@@ -24,6 +51,19 @@ class KeyframeMarker:
     prop_name: str
     frame: int
     interpolation: str  # "LINEAR", "BEZIER", "CONSTANT"
+
+
+def expand_property_names(names: tuple[str, ...], separate_position: bool) -> tuple[str, ...]:
+    """Replace "Position" with X/Y/Z Position rows when dimensions are separated."""
+    if not separate_position:
+        return names
+    out: list[str] = []
+    for name in names:
+        if name == "Position":
+            out.extend(SEPARATED_POSITION)
+        else:
+            out.append(name)
+    return tuple(out)
 
 
 def _iter_action_fcurves(anim_data) -> list:
@@ -53,66 +93,142 @@ def _iter_action_fcurves(anim_data) -> list:
     return list(fcurves) if fcurves is not None else []
 
 
-def get_property_keyframes(obj: "bpy.types.Object", prop_name: str) -> list[KeyframeMarker]:
-    """Return sorted unique-frame KeyframeMarkers for an AE transform property."""
-    data_path = PROP_TO_DATA_PATH.get(prop_name)
-    if not data_path or obj.animation_data is None:
+def object_fcurves(obj: "bpy.types.Object") -> list:
+    """All F-Curves of an object (empty when it has no animation)."""
+    if getattr(obj, "animation_data", None) is None:
         return []
+    return _iter_action_fcurves(obj.animation_data)
 
-    by_frame: dict[int, str] = {}
-    for fcurve in _iter_action_fcurves(obj.animation_data):
-        if fcurve.data_path != data_path:
-            continue
-        if prop_name == "Opacity" and fcurve.array_index != 3:
-            continue
+
+def find_fcurve(obj: "bpy.types.Object", data_path: str, index: int):
+    """Return the F-Curve for (data_path, index) or None."""
+    for fcurve in object_fcurves(obj):
+        if fcurve.data_path == data_path and fcurve.array_index == index:
+            return fcurve
+    return None
+
+
+def property_fcurves(obj: "bpy.types.Object", prop_name: str) -> list:
+    """F-Curves that belong to one AE property row (one per channel)."""
+    spec = PROP_SPECS.get(prop_name)
+    if spec is None:
+        return []
+    return [
+        fc for fc in object_fcurves(obj)
+        if fc.data_path == spec.data_path and fc.array_index in spec.indices
+    ]
+
+
+def _channel_keys(obj: "bpy.types.Object") -> dict[tuple[str, int], dict[int, str]]:
+    """One pass over all F-Curves: {(data_path, array_index): {frame: interpolation}}."""
+    result: dict[tuple[str, int], dict[int, str]] = {}
+    for fcurve in object_fcurves(obj):
+        by_frame = result.setdefault((fcurve.data_path, fcurve.array_index), {})
         for kp in fcurve.keyframe_points:
             frame = int(round(kp.co.x))
-            interp = kp.interpolation if kp.interpolation in {"LINEAR", "BEZIER", "CONSTANT"} else "BEZIER"
+            interp = kp.interpolation if kp.interpolation in _VALID_INTERP else "BEZIER"
             # Prefer BEZIER/CONSTANT if any channel has it
             if frame not in by_frame or interp != "LINEAR":
                 by_frame[frame] = interp
+    return result
 
+
+def _markers_for(obj, prop_name: str, channels: dict[tuple[str, int], dict[int, str]]) -> list[KeyframeMarker]:
+    spec = PROP_SPECS[prop_name]
+    by_frame: dict[int, str] = {}
+    for idx in spec.indices:
+        for frame, interp in channels.get((spec.data_path, idx), {}).items():
+            if frame not in by_frame or interp != "LINEAR":
+                by_frame[frame] = interp
     return [
         KeyframeMarker(layer_name=obj.name, prop_name=prop_name, frame=f, interpolation=by_frame[f])
-        for f in sorted(by_frame.keys())
+        for f in sorted(by_frame)
     ]
+
+
+def get_property_keyframes(obj: "bpy.types.Object", prop_name: str) -> list[KeyframeMarker]:
+    """Return sorted unique-frame KeyframeMarkers for an AE transform property."""
+    if prop_name not in PROP_SPECS or getattr(obj, "animation_data", None) is None:
+        return []
+    return _markers_for(obj, prop_name, _channel_keys(obj))
 
 
 def get_all_layer_keyframes(obj: "bpy.types.Object") -> dict[str, list[KeyframeMarker]]:
     """Return {prop_name: [KeyframeMarker, ...]} for all transform properties of obj."""
+    if getattr(obj, "animation_data", None) is None:
+        return {}
+    channels = _channel_keys(obj)
     result: dict[str, list[KeyframeMarker]] = {}
-    for prop_name in PROP_TO_DATA_PATH:
-        kfs = get_property_keyframes(obj, prop_name)
+    for prop_name in PROP_SPECS:
+        kfs = _markers_for(obj, prop_name, channels)
         if kfs:
             result[prop_name] = kfs
     return result
 
 
-def insert_property_keyframe(obj: "bpy.types.Object", prop_name: str, frame: int) -> bool:
-    """Insert a keyframe for the given AE property at frame."""
-    data_path = PROP_TO_DATA_PATH.get(prop_name)
-    if not data_path:
+# ---------------------------------------------------------------- values
+
+
+def get_property_values(obj: "bpy.types.Object", prop_name: str) -> tuple[float, ...] | None:
+    """Displayed (scaled) values of a property, or None when it has no editable value."""
+    spec = PROP_SPECS.get(prop_name)
+    if spec is None:
+        return None
+    vec = getattr(obj, spec.data_path)
+    return tuple(float(vec[i]) * spec.scale for i in spec.indices)
+
+
+def set_property_value(obj: "bpy.types.Object", prop_name: str, comp: int, display_value: float) -> bool:
+    """Set one displayed component of a property (clamped to the property's range)."""
+    spec = PROP_SPECS.get(prop_name)
+    if spec is None or not (0 <= comp < len(spec.indices)):
         return False
-    if prop_name == "Opacity":
-        obj.keyframe_insert(data_path=data_path, index=3, frame=frame)
-    else:
-        obj.keyframe_insert(data_path=data_path, frame=frame)
+    raw = display_value / spec.scale
+    if spec.min_raw is not None:
+        raw = max(spec.min_raw, raw)
+    if spec.max_raw is not None:
+        raw = min(spec.max_raw, raw)
+    getattr(obj, spec.data_path)[spec.indices[comp]] = raw
+    return True
+
+
+def format_value_components(prop_name: str, values: tuple[float, ...]) -> list[str]:
+    """Text of each component; the unit suffix goes on the last one (AE style)."""
+    spec = PROP_SPECS.get(prop_name)
+    if spec is None:
+        return [f"{v:.1f}" for v in values]
+    texts = [f"{v:.{spec.decimals}f}" for v in values]
+    if texts:
+        texts[-1] += spec.suffix
+    return texts
+
+
+# ---------------------------------------------------------------- keyframe ops
+
+
+def insert_property_keyframe(obj: "bpy.types.Object", prop_name: str, frame: int) -> bool:
+    """Insert a keyframe for every channel of the AE property at frame."""
+    spec = PROP_SPECS.get(prop_name)
+    if spec is None:
+        return False
+    for idx in spec.indices:
+        obj.keyframe_insert(data_path=spec.data_path, index=idx, frame=frame)
     return True
 
 
 def delete_property_keyframe(obj: "bpy.types.Object", prop_name: str, frame: int) -> bool:
     """Delete keyframe(s) for the given AE property at frame."""
-    data_path = PROP_TO_DATA_PATH.get(prop_name)
-    if not data_path:
+    spec = PROP_SPECS.get(prop_name)
+    if spec is None:
         return False
-    try:
-        if prop_name == "Opacity":
-            obj.keyframe_delete(data_path=data_path, index=3, frame=frame)
-        else:
-            obj.keyframe_delete(data_path=data_path, frame=frame)
-        return True
-    except RuntimeError:
-        return False
+    deleted = False
+    for idx in spec.indices:
+        try:
+            obj.keyframe_delete(data_path=spec.data_path, index=idx, frame=frame)
+            deleted = True
+        except RuntimeError:
+            continue
+    return deleted
 
 
 def clear_property_keyframes(obj: "bpy.types.Object", prop_name: str) -> None:
@@ -123,25 +239,37 @@ def clear_property_keyframes(obj: "bpy.types.Object", prop_name: str) -> None:
 
 def move_property_keyframe(obj: "bpy.types.Object", prop_name: str, old_frame: int, new_frame: int) -> bool:
     """Move all F-Curve keyframe points of prop_name from old_frame to new_frame."""
-    if old_frame == new_frame or obj.animation_data is None:
-        return False
-    data_path = PROP_TO_DATA_PATH.get(prop_name)
-    if not data_path:
+    if old_frame == new_frame or getattr(obj, "animation_data", None) is None:
         return False
 
     moved = False
-    for fcurve in _iter_action_fcurves(obj.animation_data):
-        if fcurve.data_path != data_path:
-            continue
-        if prop_name == "Opacity" and fcurve.array_index != 3:
-            continue
+    for fcurve in property_fcurves(obj, prop_name):
+        changed = False
         for kp in fcurve.keyframe_points:
             if int(round(kp.co.x)) == old_frame:
                 dx = float(new_frame - old_frame)
                 kp.co.x += dx
                 kp.handle_left.x += dx
                 kp.handle_right.x += dx
-                moved = True
-        if moved:
+                changed = True
+        if changed:
             fcurve.update()
+            moved = True
     return moved
+
+
+def set_easy_ease(obj: "bpy.types.Object", prop_name: str, frame: int) -> bool:
+    """AE 'Easy Ease' (F9): smooth bezier with auto-clamped handles at the keyframe."""
+    changed_any = False
+    for fcurve in property_fcurves(obj, prop_name):
+        changed = False
+        for kp in fcurve.keyframe_points:
+            if int(round(kp.co.x)) == frame:
+                kp.interpolation = "BEZIER"
+                kp.handle_left_type = "AUTO_CLAMPED"
+                kp.handle_right_type = "AUTO_CLAMPED"
+                changed = True
+        if changed:
+            fcurve.update()
+            changed_any = True
+    return changed_any
