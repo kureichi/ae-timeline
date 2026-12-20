@@ -90,6 +90,18 @@ def draw_line(x1: float, y1: float, x2: float, y2: float, color: RGBA, width: fl
     batch.draw(shader)
 
 
+def draw_segments(verts, color: RGBA, width: float = 1.0) -> None:
+    """Draw many independent line segments (pairs of points) in one batch."""
+    if not verts:
+        return
+    shader = get_uniform_shader()
+    gpu.state.line_width_set(width)
+    batch = batch_for_shader(shader, "LINES", {"pos": verts})
+    shader.bind()
+    shader.uniform_float("color", color)
+    batch.draw(shader)
+
+
 def draw_polyline(points: list[tuple[float, float]] | tuple[tuple[float, float], ...], color: RGBA, width: float = 1.0) -> None:
     """Draw connected line segments."""
     if len(points) < 2:

@@ -189,3 +189,15 @@ def bar_hit_mode(mx: float, bar_x1: float, bar_x2: float, edge_px: float = BAR_E
     if abs(mx - bar_x2) <= edge_px:
         return "TRIM_OUT"
     return "MOVE"
+
+
+def value_field_spans(texts, x_start: float, measure) -> list[tuple[float, float]]:
+    """X span (start, end) of each comma-separated value component drawn from x_start."""
+    spans: list[tuple[float, float]] = []
+    sep_w = float(measure(", "))
+    x = x_start
+    for text in texts:
+        w = float(measure(text))
+        spans.append((x, x + w))
+        x += w + sep_w
+    return spans

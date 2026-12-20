@@ -5,6 +5,18 @@ from __future__ import annotations
 import bpy
 import gpu
 
+from ..core.graph_model import (
+    box_handle_points,
+    collect_graph_channels,
+    format_axis_value,
+    nice_grid_values,
+    plot_area,
+    resolve_view,
+    screen_box,
+    selected_screen_points,
+    shown_properties,
+)
+from ..core.keyframe_model import PROP_SPECS, format_value_components
 from ..core.layer_model import LayerItem, collect_scene_layers
 from ..core.state import get_runtime_state
 from ..core.time_math import (
@@ -26,9 +38,11 @@ from .gpu_primitives import (
     draw_rect,
     draw_rect_gradient_v,
     draw_rect_outline,
+    draw_segments,
     draw_text,
+    measure_text_width,
 )
-from .layout import Rect, TimelineLayout, compute_layout
+from .layout import Rect, TimelineLayout, compute_layout, value_field_spans
 from .theme import AETheme
 
 
@@ -157,18 +171,31 @@ def _draw_work_area_and_ruler(context: bpy.types.Context, layout: TimelineLayout
     gpu.state.scissor_test_set(False)
 
 
-def _format_subprop_value(layer: LayerItem, prop_name: str) -> str:
-    if prop_name == "Position":
-        return f"{layer.position[0]:.1f}, {layer.position[1]:.1f}, {layer.position[2]:.1f}"
-    if prop_name == "Scale":
-        return f"{layer.scale[0]:.1f}, {layer.scale[1]:.1f}, {layer.scale[2]:.1f}%"
-    if prop_name == "Rotation":
-        return f"{layer.rotation_deg[0]:.1f}°, {layer.rotation_deg[1]:.1f}°, {layer.rotation_deg[2]:.1f}°"
-    if prop_name == "Anchor Point":
-        return "0.0, 0.0, 0.0"
-    if prop_name == "Opacity":
-        return "100%" if layer.visible else "0%"
-    return ""
+def _draw_value_fields(layer: LayerItem, prop_name: str, lb: Rect, sub_y: float, state) -> None:
+    """Blue, scrubbable value numbers next to a property (click to type, drag to scrub)."""
+    values = layer.values.get(prop_name)
+    x0 = lb.right - AETheme.VALUE_COL_WIDTH
+    y_text = sub_y + 5.0
+    if values is None:
+        draw_text("0.0, 0.0, 0.0", x0, y_text, size=10, color=AETheme.TEXT_SECONDARY)  # Anchor Point (read-only)
+        return
+
+    texts = format_value_components(prop_name, values)
+    spans = value_field_spans(texts, x0, lambda t: measure_text_width(t, 10))
+    for i, (text, (fx0, fx1)) in enumerate(zip(texts, spans)):
+        target = (layer.name, prop_name, i)
+        if state.editing_value == target:
+            shown = state.edit_text + "|"
+            box_w = max(fx1 - fx0, measure_text_width(shown, 10)) + 8.0
+            draw_rect(fx0 - 4.0, sub_y + 2.0, box_w, AETheme.SUB_ROW_HEIGHT - 4.0, AETheme.BG_INPUT)
+            draw_rect_outline(fx0 - 4.0, sub_y + 2.0, box_w, AETheme.SUB_ROW_HEIGHT - 4.0, AETheme.TEXT_ACCENT)
+            draw_text(shown, fx0, y_text, size=10, color=AETheme.TEXT_PRIMARY)
+        else:
+            draw_text(text, fx0, y_text, size=10, color=AETheme.TEXT_ACCENT)
+            if state.hovered_value == target:
+                draw_line(fx0, sub_y + 4.0, fx1, sub_y + 4.0, AETheme.TEXT_ACCENT)
+        if i < len(texts) - 1:
+            draw_text(",", fx1, y_text, size=10, color=AETheme.TEXT_ACCENT)
 
 
 def _draw_layers_and_tracks(
@@ -323,8 +350,7 @@ def _draw_layers_and_tracks(
                 draw_text(prop_name, lb.x + 76.0, sub_y + 5.0, size=10, color=AETheme.TEXT_PRIMARY if (has_kfs or prop_selected) else AETheme.TEXT_SECONDARY)
 
                 if lb.w > 280.0:
-                    val_str = _format_subprop_value(layer, prop_name)
-                    draw_text(val_str[:22], lb.right - 135.0, sub_y + 5.0, size=10, color=AETheme.TEXT_ACCENT)
+                    _draw_value_fields(layer, prop_name, lb, sub_y, state)
                 gpu.state.scissor_test_set(False)
 
                 _set_scissor(tb)
