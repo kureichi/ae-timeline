@@ -1,4 +1,4 @@
-"""Modal operator and draw handler lifecycle for the AE Timeline canvas."""
+"""Modal operator, keymap, and draw handler lifecycle for the AE Timeline canvas."""
 
 from __future__ import annotations
 
@@ -6,10 +6,13 @@ import bpy
 
 from ..core.layer_model import collect_scene_layers
 from ..core.state import get_runtime_state
-from ..core.time_math import clamp, x_to_frame
+from ..core.time_math import clamp, frame_to_x, x_to_frame
+from ..properties.timeline_props import ensure_object_ae_range, sync_scene_layer_visibility
 from ..ui.layout import compute_layout, hit_test_zone
 from ..ui.renderer import draw_timeline_callback
 from ..ui.theme import AETheme
+
+_ADDON_KEYMAPS: list[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem]] = []
 
 
 def ensure_draw_handler() -> None:
@@ -63,6 +66,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         state.is_running = True
         state.reset_interactions()
         context.scene.ae_timeline.is_active = True
+        sync_scene_layer_visibility(context.scene)
         context.window_manager.modal_handler_add(self)
         _tag_redraw_view3d(context)
         return {"RUNNING_MODAL"}
@@ -94,10 +98,32 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             if event.type == "MOUSEMOVE":
                 frame = int(round(x_to_frame(mx, layout.ruler.x, settings.scroll_x, settings.pixels_per_frame)))
                 scene.frame_set(frame)
+                sync_scene_layer_visibility(scene)
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
             if event.type == "LEFTMOUSE" and event.value == "RELEASE":
                 state.is_scrubbing = False
+                return {"RUNNING_MODAL"}
+
+        if state.drag_bar_layer is not None:
+            if event.type == "MOUSEMOVE":
+                obj = scene.objects.get(state.drag_bar_layer)
+                if obj is not None:
+                    delta_frames = int(round((mx - state.drag_start_x) / max(0.001, settings.pixels_per_frame)))
+                    ae = obj.ae_timeline
+                    if state.drag_bar_mode == "MOVE":
+                        ae.frame_in = state.drag_initial_frame_in + delta_frames
+                        ae.frame_out = state.drag_initial_frame_out + delta_frames
+                    elif state.drag_bar_mode == "TRIM_IN":
+                        ae.frame_in = min(state.drag_initial_frame_out, state.drag_initial_frame_in + delta_frames)
+                    elif state.drag_bar_mode == "TRIM_OUT":
+                        ae.frame_out = max(state.drag_initial_frame_in, state.drag_initial_frame_out + delta_frames)
+                    sync_scene_layer_visibility(scene)
+                _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+            if event.type == "LEFTMOUSE" and event.value == "RELEASE":
+                state.drag_bar_layer = None
+                state.drag_bar_mode = None
                 return {"RUNNING_MODAL"}
 
         if state.is_panning:
@@ -115,7 +141,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         if state.is_dragging_splitter:
             if event.type == "MOUSEMOVE":
                 ratio = mx / max(1.0, float(region.width))
-                settings.split_ratio = clamp(ratio, 0.18, 0.65)
+                settings.split_ratio = clamp(ratio, 0.22, 0.65)
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
             if event.type == "LEFTMOUSE" and event.value == "RELEASE":
@@ -127,8 +153,8 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 dy = my - state.drag_start_y
                 settings.panel_height = clamp(
                     state.drag_initial_panel_height + dy,
-                    140.0,
-                    max(140.0, float(region.height) - 40.0),
+                    150.0,
+                    max(150.0, float(region.height) - 40.0),
                 )
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
@@ -148,26 +174,36 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             prev_zone = state.hovered_zone
             prev_layer = state.hovered_layer_name
             state.hovered_zone = zone
-            state.hovered_layer_name = self._layer_at_y(context, layout, my, settings.scroll_y) if zone == "LAYER_BODY" else None
+            state.hovered_layer_name = (
+                self._layer_at_y(context, layout.layer_body.top, my, settings.scroll_y)
+                if zone in {"LAYER_BODY", "TRACK_BODY"}
+                else None
+            )
             if state.hovered_zone != prev_zone or state.hovered_layer_name != prev_layer:
                 _tag_redraw_view3d(context)
             return {"RUNNING_MODAL"}
 
-        # Zoom horizontal timeline with mouse wheel
-        if event.type in {"WHEELUPMOUSE", "WHEELDOWNMOUSE"} and zone in {"RULER", "TRACK_BODY"}:
-            factor = 1.15 if event.type == "WHEELUPMOUSE" else (1.0 / 1.15)
-            old_ppf = settings.pixels_per_frame
-            new_ppf = clamp(old_ppf * factor, 1.0, 80.0)
-            anchor_frame = x_to_frame(mx, layout.track_body.x, settings.scroll_x, old_ppf)
-            settings.pixels_per_frame = new_ppf
-            settings.scroll_x = anchor_frame * new_ppf - (mx - layout.track_body.x)
-            _tag_redraw_view3d(context)
-            return {"RUNNING_MODAL"}
+        # AE Navigation: Alt + Scroll -> Zoom In/Out; Shift + Scroll -> Horizontal Scroll; Plain Scroll -> Vertical Scroll
+        if event.type in {"WHEELUPMOUSE", "WHEELDOWNMOUSE"}:
+            direction = 1.0 if event.type == "WHEELUPMOUSE" else -1.0
 
-        # Vertical scroll over layer stack
-        if event.type in {"WHEELUPMOUSE", "WHEELDOWNMOUSE"} and zone == "LAYER_BODY":
-            step = -22.0 if event.type == "WHEELUPMOUSE" else 22.0
-            settings.scroll_y = max(0.0, settings.scroll_y + step)
+            if event.alt:
+                factor = 1.15 if direction > 0 else (1.0 / 1.15)
+                old_ppf = settings.pixels_per_frame
+                new_ppf = clamp(old_ppf * factor, 1.0, 80.0)
+                anchor_x = max(layout.track_body.x, mx)
+                anchor_frame = x_to_frame(anchor_x, layout.track_body.x, settings.scroll_x, old_ppf)
+                settings.pixels_per_frame = new_ppf
+                settings.scroll_x = anchor_frame * new_ppf - (anchor_x - layout.track_body.x)
+                _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+
+            if event.shift:
+                settings.scroll_x -= direction * 48.0
+                _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+
+            settings.scroll_y = max(0.0, settings.scroll_y - direction * 22.0)
             _tag_redraw_view3d(context)
             return {"RUNNING_MODAL"}
 
@@ -197,15 +233,22 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
-            if zone == "RULER":
+            if zone in {"RULER", "WORK_AREA"}:
                 state.is_scrubbing = True
                 frame = int(round(x_to_frame(mx, layout.ruler.x, settings.scroll_x, settings.pixels_per_frame)))
                 scene.frame_set(frame)
+                sync_scene_layer_visibility(scene)
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
             if zone == "LAYER_BODY":
                 self._handle_layer_click(context, layout, mx, my, settings.scroll_y)
+                sync_scene_layer_visibility(scene)
+                _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+
+            if zone == "TRACK_BODY":
+                self._handle_track_click(context, layout, mx, my, settings)
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
@@ -213,10 +256,10 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
 
         return {"PASS_THROUGH"}
 
-    def _layer_at_y(self, context: bpy.types.Context, layout, my: float, scroll_y: float) -> str | None:
+    def _layer_at_y(self, context: bpy.types.Context, body_top_y: float, my: float, scroll_y: float) -> str | None:
         state = get_runtime_state()
         layers = collect_scene_layers(context, state.expanded_layers)
-        cursor_y = layout.layer_body.top + scroll_y
+        cursor_y = body_top_y + scroll_y
         for layer in layers:
             row_y = cursor_y - AETheme.ROW_HEIGHT
             cursor_y = row_y
@@ -228,7 +271,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
 
     def _handle_layer_click(self, context: bpy.types.Context, layout, mx: float, my: float, scroll_y: float) -> None:
         state = get_runtime_state()
-        layer_name = self._layer_at_y(context, layout, my, scroll_y)
+        layer_name = self._layer_at_y(context, layout.layer_body.top, my, scroll_y)
         if layer_name is None:
             return
 
@@ -236,23 +279,52 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         if obj is None:
             return
 
-        # Visibility toggle box (x: 10..20)
-        if 8.0 <= mx <= 24.0:
-            obj.hide_viewport = not obj.hide_viewport
+        # Eye visibility toggle (x: 4..22)
+        if 4.0 <= mx <= 22.0:
+            ensure_object_ae_range(obj, context.scene)
+            obj.ae_timeline.enabled = not obj.ae_timeline.enabled
             return
 
-        # Disclosure arrow (x: 56..72)
-        if 54.0 <= mx <= 72.0:
+        # Disclosure arrow (x: 23..35)
+        if 23.0 <= mx <= 35.0:
             if layer_name in state.expanded_layers:
                 state.expanded_layers.remove(layer_name)
             else:
                 state.expanded_layers.add(layer_name)
             return
 
-        # Otherwise select & activate object
+        # Select & activate object
         bpy.ops.object.select_all(action="DESELECT")
         obj.select_set(True)
         context.view_layer.objects.active = obj
+
+    def _handle_track_click(self, context: bpy.types.Context, layout, mx: float, my: float, settings) -> None:
+        state = get_runtime_state()
+        layer_name = self._layer_at_y(context, layout.track_body.top, my, settings.scroll_y)
+        if layer_name is None:
+            return
+
+        obj = context.scene.objects.get(layer_name)
+        if obj is None:
+            return
+
+        frame_in, frame_out = ensure_object_ae_range(obj, context.scene)
+        bar_x1 = frame_to_x(frame_in, layout.track_body.x, settings.scroll_x, settings.pixels_per_frame)
+        bar_x2 = frame_to_x(frame_out, layout.track_body.x, settings.scroll_x, settings.pixels_per_frame)
+        bar_x2 = max(bar_x1 + 6.0, bar_x2)
+
+        if bar_x1 - 4.0 <= mx <= bar_x2 + 4.0:
+            state.drag_bar_layer = layer_name
+            state.drag_start_x = mx
+            state.drag_initial_frame_in = frame_in
+            state.drag_initial_frame_out = frame_out
+
+            if abs(mx - bar_x1) <= 6.0:
+                state.drag_bar_mode = "TRIM_IN"
+            elif abs(mx - bar_x2) <= 6.0:
+                state.drag_bar_mode = "TRIM_OUT"
+            else:
+                state.drag_bar_mode = "MOVE"
 
     def _cleanup(self, context: bpy.types.Context) -> None:
         state = get_runtime_state()
@@ -267,7 +339,7 @@ class AE_TIMELINE_OT_toggle(bpy.types.Operator):
 
     bl_idname = "ae_timeline.toggle_timeline"
     bl_label = "Toggle AE Timeline"
-    bl_description = "Show or hide the docked After Effects-style timeline in the 3D Viewport"
+    bl_description = "Show or hide the docked After Effects-style timeline (Alt+Shift+T)"
 
     def execute(self, context: bpy.types.Context):
         settings = context.scene.ae_timeline
@@ -283,6 +355,7 @@ class AE_TIMELINE_OT_toggle(bpy.types.Operator):
 
         settings.is_active = True
         ensure_draw_handler()
+        sync_scene_layer_visibility(context.scene)
         if not state.is_running:
             bpy.ops.ae_timeline.canvas_modal("INVOKE_DEFAULT")
         _tag_redraw_view3d(context)
@@ -295,12 +368,30 @@ CLASSES = (
 )
 
 
+def _register_keymap() -> None:
+    wm = bpy.context.window_manager
+    kc = wm.keyconfigs.addon
+    if kc is None:
+        return
+    km = kc.keymaps.new(name="3D View", space_type="VIEW_3D")
+    kmi = km.keymap_items.new("ae_timeline.toggle_timeline", type="T", value="PRESS", alt=True, shift=True)
+    _ADDON_KEYMAPS.append((km, kmi))
+
+
+def _unregister_keymap() -> None:
+    for km, kmi in _ADDON_KEYMAPS:
+        km.keymap_items.remove(kmi)
+    _ADDON_KEYMAPS.clear()
+
+
 def register() -> None:
     for cls in CLASSES:
         bpy.utils.register_class(cls)
+    _register_keymap()
 
 
 def unregister() -> None:
+    _unregister_keymap()
     state = get_runtime_state()
     state.is_running = False
     state.reset_interactions()
