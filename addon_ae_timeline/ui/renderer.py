@@ -486,7 +486,7 @@ def _draw_graph_editor(context: bpy.types.Context, layout: TimelineLayout, setti
         gpu.state.scissor_test_set(False)
         return
 
-    view = resolve_view(channels, state.graph_view_lock)
+    view = resolve_view(channels, state.graph_view_lock, state.graph_zoom_y, state.graph_offset_y)
     plot_y, plot_h = plot_area(tb.y, tb.h)
 
     def to_x(frame: float) -> float:

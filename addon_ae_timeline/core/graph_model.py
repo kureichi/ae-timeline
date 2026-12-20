@@ -151,9 +151,44 @@ def compute_graph_view(channels: list[GraphChannel]) -> GraphView:
     return GraphView(lo - pad, hi + pad)
 
 
-def resolve_view(channels: list[GraphChannel], lock: tuple[float, float] | None) -> GraphView:
-    """Frozen view while dragging, auto-zoomed view otherwise."""
-    return GraphView(lock[0], lock[1]) if lock else compute_graph_view(channels)
+GRAPH_ZOOM_MIN = 0.05
+GRAPH_ZOOM_MAX = 40.0
+
+
+def resolve_view(
+    channels: list[GraphChannel],
+    lock: tuple[float, float] | None,
+    zoom: float = 1.0,
+    offset: float = 0.0,
+) -> GraphView:
+    """Frozen view while dragging; otherwise the auto-fit view with the user's vertical zoom."""
+    if lock:
+        return GraphView(lock[0], lock[1])
+    base = compute_graph_view(channels)
+    if zoom == 1.0 and offset == 0.0:
+        return base
+    half = base.span / zoom * 0.5
+    center = (base.vmin + base.vmax) * 0.5 + offset
+    return GraphView(center - half, center + half)
+
+
+def zoom_view_about(
+    channels: list[GraphChannel],
+    current: GraphView,
+    new_zoom: float,
+    anchor_t: float,
+) -> tuple[float, float]:
+    """Vertical zoom that keeps the value under the pointer fixed.
+
+    ``anchor_t`` is the pointer height inside the plot (0 = bottom, 1 = top).
+    Returns (zoom, offset) to store.
+    """
+    base = compute_graph_view(channels)
+    new_zoom = max(GRAPH_ZOOM_MIN, min(GRAPH_ZOOM_MAX, new_zoom))
+    anchor_value = current.vmin + anchor_t * current.span
+    new_span = base.span / new_zoom
+    new_center = anchor_value - anchor_t * new_span + new_span * 0.5
+    return new_zoom, new_center - (base.vmin + base.vmax) * 0.5
 
 
 def nice_grid_values(vmin: float, vmax: float, target: int = 5) -> list[float]:

@@ -27,6 +27,7 @@ from ..core.graph_model import (
     set_key_handle,
     shown_properties,
     toggle_handle_break,
+    zoom_view_about,
 )
 from ..core.keyframe_model import (
     PROP_SPECS,
@@ -369,6 +370,12 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
+            if event.type == "HOME" and settings.show_graph_editor:
+                state.graph_zoom_y = 1.0
+                state.graph_offset_y = 0.0
+                _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+
             if event.type == "F9" and state.selected_keyframes:
                 # AE Easy Ease on the selected keyframes
                 for lname, pname, frame in list(state.selected_keyframes):
@@ -410,6 +417,18 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 settings.pixels_per_frame = new_ppf
                 settings.scroll_x = anchor_frame * new_ppf - (anchor_x - layout.track_body.x)
                 _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+
+            if event.shift and settings.show_graph_editor and zone == "TRACK_BODY":
+                # Graph editor: Shift + Scroll zooms the value axis vertically
+                g = self._graph_context(context, layout, settings)
+                if g.channels:
+                    factor = 1.15 if direction > 0 else (1.0 / 1.15)
+                    anchor_t = clamp((my - g.plot_y) / max(1.0, g.plot_h), 0.0, 1.0)
+                    state.graph_zoom_y, state.graph_offset_y = zoom_view_about(
+                        g.channels, g.view, state.graph_zoom_y * factor, anchor_t
+                    )
+                    _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
             if event.shift:
@@ -487,7 +506,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             shown_properties(state.selected_props, state.selected_keyframes),
             state.selected_keyframes,
         )
-        view = resolve_view(channels, state.graph_view_lock)
+        view = resolve_view(channels, state.graph_view_lock, state.graph_zoom_y, state.graph_offset_y)
         plot_y, plot_h = plot_area(tb.y, tb.h)
         return SimpleNamespace(
             channels=channels,

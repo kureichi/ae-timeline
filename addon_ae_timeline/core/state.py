@@ -45,6 +45,8 @@ class TimelineRuntimeState:
     graph_anchor: tuple[float, float] = (0.0, 0.0)       # screen anchor for scaling
     graph_start: tuple[float, float] = (0.0, 0.0)        # mouse position at drag start
     graph_moved: bool = False
+    graph_zoom_y: float = 1.0      # manual vertical zoom of the value axis (1 = auto-fit)
+    graph_offset_y: float = 0.0    # value shift that keeps the zoom anchored
 
     # Layer duration bar drag state ("MOVE", "TRIM_IN", "TRIM_OUT", or None)
     drag_bar_layer: str | None = None
