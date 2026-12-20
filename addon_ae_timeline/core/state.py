@@ -33,6 +33,7 @@ class TimelineRuntimeState:
     hovered_zone: str = "NONE"
     hovered_layer_name: str | None = None
     expanded_layers: set[str] = field(default_factory=set)
+    selected_layers: set[str] = field(default_factory=set)
 
     def reset_interactions(self) -> None:
         self.is_scrubbing = False

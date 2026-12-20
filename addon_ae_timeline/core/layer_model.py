@@ -63,6 +63,7 @@ def _label_color_for_type(obj_type: str) -> tuple[float, float, float, float]:
 def collect_scene_layers(
     context: "bpy.types.Context",
     expanded_layers: set[str] | None = None,
+    selected_layers: set[str] | None = None,
 ) -> list[LayerItem]:
     """Collect objects from the active Blender scene as AE-style LayerItems."""
     import math
@@ -74,6 +75,7 @@ def collect_scene_layers(
         return []
 
     expanded_set = expanded_layers or set()
+    selected_set = selected_layers or set()
     active_obj = getattr(context, "active_object", None)
 
     layers: list[LayerItem] = []
@@ -81,6 +83,7 @@ def collect_scene_layers(
         frame_in, frame_out = ensure_object_ae_range(obj, scene)
         ae = obj.ae_timeline
         rot = obj.rotation_euler
+        is_selected = (obj.name in selected_set) or obj.select_get()
         layers.append(
             LayerItem(
                 index=idx,
@@ -88,8 +91,8 @@ def collect_scene_layers(
                 obj_type=obj.type,
                 parent_name=obj.parent.name if obj.parent else "None",
                 visible=bool(ae.enabled),
-                selected=obj.select_get(),
-                active=(obj == active_obj),
+                selected=is_selected,
+                active=(obj == active_obj) and is_selected,
                 label_color=_label_color_for_type(obj.type),
                 frame_in=frame_in,
                 frame_out=frame_out,
