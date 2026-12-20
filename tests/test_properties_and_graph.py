@@ -158,5 +158,97 @@ class TestGraphModel(unittest.TestCase):
         self.assertFalse(gm.handle_scales_value("L"))
 
 
+class TestGraphEditorUx(unittest.TestCase):
+    def setUp(self) -> None:
+        self.obj = _Obj()
+        self.scene = NS(objects={"Cube": self.obj})
+        self.selected = {("Cube", "Position", 1), ("Cube", "Position", 9)}
+
+    def test_first_key_has_no_left_and_last_no_right_handle(self) -> None:
+        ch = gm.collect_graph_channels(self.scene, [("Cube", "Position")], self.selected)[0]
+        self.assertFalse(ch.keys[0].has_left)
+        self.assertTrue(ch.keys[0].has_right)
+        self.assertTrue(ch.keys[-1].has_left)
+        self.assertFalse(ch.keys[-1].has_right)
+        # hidden handles cannot be grabbed
+        x_of = lambda f: f * 10.0
+        y_of = lambda v: v * 10.0
+        first = ch.keys[0]
+        self.assertIsNone(gm.hit_handle([ch], x_of(first.hl[0]), y_of(first.hl[1]), x_of, y_of))
+        self.assertIsNotNone(gm.hit_handle([ch], x_of(first.hr[0]), y_of(first.hr[1]), x_of, y_of))
+
+    def test_dragged_left_handle_is_marked_selected(self) -> None:
+        ch = gm.collect_graph_channels(self.scene, [("Cube", "Position")], self.selected)[0]
+        gm.set_key_handle(self.scene, ch, 1, "L", 5.0, 2.0)
+        kp = self.obj.fcurves[0].keyframe_points[1]
+        self.assertTrue(kp.select_left_handle)
+        self.assertFalse(kp.select_right_handle)
+        self.assertEqual(kp.handle_left.x, 5.0)
+
+    def test_alt_toggles_break_and_free_handles_stay_free(self) -> None:
+        ch = gm.collect_graph_channels(self.scene, [("Cube", "Position")], self.selected)[0]
+        self.assertTrue(gm.toggle_handle_break(self.scene, ch, 0))
+        kp = self.obj.fcurves[0].keyframe_points[0]
+        self.assertEqual((kp.handle_left_type, kp.handle_right_type), ("FREE", "FREE"))
+        gm.set_key_handle(self.scene, ch, 0, "R", 3.0, 1.0)
+        self.assertEqual(kp.handle_left_type, "FREE")  # dragging keeps them independent
+        self.assertFalse(gm.toggle_handle_break(self.scene, ch, 0))
+        self.assertEqual(kp.handle_left_type, "ALIGNED")
+
+    def test_shift_constrain_picks_closest_axis(self) -> None:
+        self.assertEqual(gm.constrain_handle_axis((10.0, 10.0), (50.0, 14.0)), (50.0, 10.0))  # horizontal
+        self.assertEqual(gm.constrain_handle_axis((10.0, 10.0), (13.0, 60.0)), (10.0, 60.0))  # vertical
+
+    def test_vertical_zoom_keeps_pointer_value(self) -> None:
+        ch = gm.collect_graph_channels(self.scene, [("Cube", "Position")], self.selected, 0, 12, 10.0)
+        base = gm.compute_graph_view(ch)
+        zoom, offset = gm.zoom_view_about(ch, base, 2.0, 0.25)
+        view = gm.resolve_view(ch, None, zoom, offset)
+        self.assertAlmostEqual(view.span, base.span / 2.0)
+        anchor = base.vmin + 0.25 * base.span
+        self.assertAlmostEqual((anchor - view.vmin) / view.span, 0.25)
+        self.assertEqual(gm.zoom_view_about(ch, base, 10_000.0, 0.5)[0], gm.GRAPH_ZOOM_MAX)
+
+    def test_locked_view_ignores_zoom(self) -> None:
+        view = gm.resolve_view([], (1.0, 3.0), 5.0, 9.0)
+        self.assertEqual((view.vmin, view.vmax), (1.0, 3.0))
+
+    def test_shift_object_keyframes_moves_everything(self) -> None:
+        km.shift_object_keyframes(self.obj, 5)
+        self.assertEqual([k.co.x for k in self.obj.fcurves[0].keyframe_points], [6.0, 14.0])
+        self.assertEqual(self.obj.fcurves[0].keyframe_points[0].handle_right.x, 8.0)
+        km.shift_object_keyframes(self.obj, -5)
+        self.assertEqual([k.co.x for k in self.obj.fcurves[1].keyframe_points], [1.0, 9.0])
+
+
+class TestAntiAliasGeometry(unittest.TestCase):
+    def test_polyline_mesh_feathers_edges(self) -> None:
+        from addon_ae_timeline.ui import aa_geometry as aa
+
+        verts, cols, idx = aa.build_polyline_mesh([(0, 0), (10, 5), (20, 0)], (1, 0, 0, 1), 2.0)
+        self.assertEqual(len(verts), 12)
+        self.assertEqual(sorted({c[3] for c in cols}), [0.0, 1])
+        self.assertLess(max(max(t) for t in idx), len(verts))
+
+    def test_horizontal_line_width(self) -> None:
+        from addon_ae_timeline.ui import aa_geometry as aa
+
+        verts, _, _ = aa.build_polyline_mesh([(0, 0), (10, 0)], (1, 1, 1, 1), 2.0, 1.0)
+        self.assertEqual(sorted(round(abs(v[1]), 2) for v in verts[:4]), [0.5, 0.5, 1.5, 1.5])
+
+    def test_degenerate_input_is_empty(self) -> None:
+        from addon_ae_timeline.ui import aa_geometry as aa
+
+        self.assertEqual(aa.build_polyline_mesh([(1, 1), (1, 1)], (1, 1, 1, 1))[0], [])
+
+    def test_circle_mesh(self) -> None:
+        from addon_ae_timeline.ui import aa_geometry as aa
+
+        verts, cols, idx = aa.build_circle_mesh(5, 5, 3, (1, 1, 0, 1), 12)
+        self.assertEqual(len(verts), 25)
+        self.assertLess(max(max(t) for t in idx), len(verts))
+        self.assertEqual(cols[0][3], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
