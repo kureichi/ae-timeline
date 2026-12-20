@@ -145,6 +145,27 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 state.drag_kf_last_delta = 0
                 return {"RUNNING_MODAL"}
 
+        if state.is_box_selecting:
+            if event.type == "MOUSEMOVE":
+                state.box_end_x = mx
+                state.box_end_y = my
+                if abs(mx - state.box_start_x) >= 4.0 or abs(my - state.box_start_y) >= 4.0:
+                    self._apply_box_selection(context, layout, settings, additive=event.shift)
+                _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+            if event.type == "LEFTMOUSE" and event.value == "RELEASE":
+                state.box_end_x = mx
+                state.box_end_y = my
+                if abs(mx - state.box_start_x) < 4.0 and abs(my - state.box_start_y) < 4.0:
+                    if not event.shift:
+                        self._deselect_all(context)
+                else:
+                    self._apply_box_selection(context, layout, settings, additive=event.shift)
+                state.is_box_selecting = False
+                state.box_zone = ""
+                _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+
         if state.drag_bar_layer is not None:
             if event.type == "MOUSEMOVE":
                 obj = scene.objects.get(state.drag_bar_layer)
@@ -408,6 +429,59 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             obj.select_set(True)
             context.view_layer.objects.active = obj
 
+    def _start_box_select(self, zone: str, mx: float, my: float) -> None:
+        state = get_runtime_state()
+        state.is_box_selecting = True
+        state.box_zone = zone
+        state.box_start_x = mx
+        state.box_start_y = my
+        state.box_end_x = mx
+        state.box_end_y = my
+
+    def _apply_box_selection(self, context: bpy.types.Context, layout, settings, additive: bool = False) -> None:
+        state = get_runtime_state()
+        bx1 = min(state.box_start_x, state.box_end_x)
+        bx2 = max(state.box_start_x, state.box_end_x)
+        by1 = min(state.box_start_y, state.box_end_y)
+        by2 = max(state.box_start_y, state.box_end_y)
+
+        layers = collect_scene_layers(context, state.expanded_layers, state.selected_layers, state.visible_props)
+        cursor_y = layout.layer_body.top + settings.scroll_y
+
+        if state.box_zone == "TRACK_BODY":
+            if not additive:
+                state.selected_keyframes.clear()
+            for layer in layers:
+                cursor_y -= AETheme.ROW_HEIGHT
+                if not layer.expanded:
+                    continue
+                for prop_name in layer.properties:
+                    sub_y = cursor_y - AETheme.SUB_ROW_HEIGHT
+                    cursor_y = sub_y
+                    sub_cy = sub_y + AETheme.SUB_ROW_HEIGHT * 0.5
+                    if by1 <= sub_cy <= by2:
+                        for kf in layer.keyframes.get(prop_name, []):
+                            kx = frame_to_x(kf.frame, layout.track_body.x, settings.scroll_x, settings.pixels_per_frame)
+                            if bx1 <= kx <= bx2:
+                                state.selected_keyframes.add((layer.name, prop_name, kf.frame))
+            return
+
+        if state.box_zone == "LAYER_BODY":
+            if not additive:
+                state.selected_layers.clear()
+                bpy.ops.object.select_all(action="DESELECT")
+            for layer in layers:
+                row_y = cursor_y - AETheme.ROW_HEIGHT
+                cursor_y = row_y
+                if row_y + AETheme.ROW_HEIGHT >= by1 and row_y <= by2:
+                    state.selected_layers.add(layer.name)
+                    obj = context.scene.objects.get(layer.name)
+                    if obj is not None and not obj.hide_viewport:
+                        obj.select_set(True)
+                        context.view_layer.objects.active = obj
+                if layer.expanded:
+                    cursor_y -= len(layer.properties) * AETheme.SUB_ROW_HEIGHT
+
     def _handle_layer_click(
         self,
         context: bpy.types.Context,
@@ -420,7 +494,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         state = get_runtime_state()
         layer_name, prop_name = self._row_at_y(context, layout.layer_body.top, my, scroll_y)
         if layer_name is None:
-            self._deselect_all(context)
+            self._start_box_select("LAYER_BODY", mx, my)
             return
 
         obj = context.scene.objects.get(layer_name)
@@ -440,7 +514,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 return
 
             # '◇' add/remove keyframe at current frame
-            if 17.5 <= mx < 26.5:
+            if 17.5 <= mx < 28.0:
                 if any(kf.frame == current_frame for kf in kfs):
                     delete_property_keyframe(obj, prop_name, current_frame)
                 else:
@@ -448,7 +522,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 return
 
             # '>' next keyframe
-            if 26.5 <= mx <= 36.0:
+            if 28.0 <= mx <= 38.0:
                 next_frames = [kf.frame for kf in kfs if kf.frame > current_frame]
                 if next_frames:
                     context.scene.frame_set(next_frames[0])
@@ -464,6 +538,8 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 else:
                     insert_property_keyframe(obj, prop_name, current_frame)
                 return
+
+            self._start_box_select("LAYER_BODY", mx, my)
             return
 
         # Parent layer row interactions
@@ -488,6 +564,8 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         name_cell_right = (lb.right - 98.0) if lb.w > 280.0 else (lb.right - 6.0)
         if name_cell_x <= mx <= name_cell_right:
             self._select_layer_object(context, obj, additive=event.shift)
+        else:
+            self._start_box_select("LAYER_BODY", mx, my)
 
     def _handle_track_click(
         self,
@@ -501,20 +579,20 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         state = get_runtime_state()
         layer_name, prop_name = self._row_at_y(context, layout.track_body.top, my, settings.scroll_y)
         if layer_name is None:
-            self._deselect_all(context)
+            self._start_box_select("TRACK_BODY", mx, my)
             return
 
         obj = context.scene.objects.get(layer_name)
         if obj is None:
             return
 
-        # Sub-row keyframe click & drag
+        # Sub-row keyframe click & drag (or box-select when clicking empty space)
         if prop_name is not None:
             kfs = get_property_keyframes(obj, prop_name)
             hit_kf = None
             for kf in kfs:
                 kx = frame_to_x(kf.frame, layout.track_body.x, settings.scroll_x, settings.pixels_per_frame)
-                if abs(mx - kx) <= 7.0:
+                if abs(mx - kx) <= 9.0:
                     hit_kf = (layer_name, prop_name, kf.frame)
                     break
 
@@ -530,11 +608,10 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 state.drag_start_x = mx
                 state.drag_kf_last_delta = 0
             else:
-                if not event.shift:
-                    state.selected_keyframes.clear()
+                self._start_box_select("TRACK_BODY", mx, my)
             return
 
-        # Parent layer duration bar click & drag
+        # Parent layer duration bar click & drag (or box-select outside bar)
         frame_in, frame_out = ensure_object_ae_range(obj, context.scene)
         bar_x1 = frame_to_x(frame_in, layout.track_body.x, settings.scroll_x, settings.pixels_per_frame)
         bar_x2 = frame_to_x(frame_out, layout.track_body.x, settings.scroll_x, settings.pixels_per_frame)
@@ -554,7 +631,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             else:
                 state.drag_bar_mode = "MOVE"
         else:
-            self._deselect_all(context)
+            self._start_box_select("TRACK_BODY", mx, my)
 
     def _cleanup(self, context: bpy.types.Context) -> None:
         state = get_runtime_state()
