@@ -133,6 +133,66 @@ def draw_diamond(cx: float, cy: float, radius: float, color: RGBA) -> None:
     draw_poly_filled(verts, color)
 
 
+def draw_ae_keyframe(cx: float, cy: float, interpolation: str, selected: bool) -> None:
+    """Draw an AE-style keyframe icon (Linear diamond, Bezier hourglass, or Hold square)."""
+    fill_col: RGBA = (0.58, 0.62, 0.68, 1.0) if selected else (0.62, 0.62, 0.62, 1.0)
+    border_col: RGBA = (0.243, 0.608, 1.0, 1.0) if selected else (0.14, 0.14, 0.14, 1.0)
+    border_w = 2.0 if selected else 1.0
+
+    if interpolation == "BEZIER":
+        # AE Easy Ease Hourglass
+        hw = 4.2
+        hh = 5.0
+        waist = 1.4
+        top_tri = ((cx - hw, cy + hh), (cx + hw, cy + hh), (cx + waist, cy), (cx - waist, cy))
+        bot_tri = ((cx - waist, cy), (cx + waist, cy), (cx + hw, cy - hh), (cx - hw, cy - hh))
+        if selected:
+            glow = (0.243, 0.608, 1.0, 0.95)
+            pad = 1.6
+            g_top = ((cx - hw - pad, cy + hh + pad), (cx + hw + pad, cy + hh + pad), (cx + waist + pad, cy), (cx - waist - pad, cy))
+            g_bot = ((cx - waist - pad, cy), (cx + waist + pad, cy), (cx + hw + pad, cy - hh - pad), (cx - hw - pad, cy - hh - pad))
+            draw_poly_filled(g_top, glow)
+            draw_poly_filled(g_bot, glow)
+        draw_poly_filled(top_tri, fill_col)
+        draw_poly_filled(bot_tri, fill_col)
+        outline = (
+            (cx - hw, cy + hh), (cx + hw, cy + hh),
+            (cx + waist, cy), (cx + hw, cy - hh),
+            (cx - hw, cy - hh), (cx - waist, cy),
+            (cx - hw, cy + hh),
+        )
+        draw_polyline(outline, border_col, width=border_w)
+    elif interpolation == "CONSTANT":
+        # AE Hold Square
+        r = 4.0
+        if selected:
+            draw_rect(cx - r - 1.5, cy - r - 1.5, (r + 1.5) * 2.0, (r + 1.5) * 2.0, border_col)
+        draw_rect(cx - r, cy - r, r * 2.0, r * 2.0, fill_col)
+        draw_rect_outline(cx - r, cy - r, r * 2.0, r * 2.0, border_col)
+    else:
+        # AE Linear Diamond
+        r = 4.8
+        if selected:
+            draw_diamond(cx, cy, r + 1.6, border_col)
+        draw_diamond(cx, cy, r, fill_col)
+        outline = (
+            (cx, cy + r), (cx + r, cy), (cx, cy - r), (cx - r, cy), (cx, cy + r)
+        )
+        draw_polyline(outline, border_col, width=border_w)
+
+
+def draw_summary_keyframe_dot(cx: float, bar_bottom_y: float) -> None:
+    """Draw the small pentagon summary keyframe indicator at the bottom of a layer bar."""
+    verts = (
+        (cx - 3.0, bar_bottom_y),
+        (cx + 3.0, bar_bottom_y),
+        (cx + 3.0, bar_bottom_y + 3.5),
+        (cx, bar_bottom_y + 6.0),
+        (cx - 3.0, bar_bottom_y + 3.5),
+    )
+    draw_poly_filled(verts, (0.70, 0.70, 0.70, 0.90))
+
+
 def draw_icon_eye(cx: float, cy: float, active: bool, color_on: RGBA, color_off: RGBA) -> None:
     """Draw an AE-style eye visibility icon centered at (cx, cy)."""
     col = color_on if active else color_off

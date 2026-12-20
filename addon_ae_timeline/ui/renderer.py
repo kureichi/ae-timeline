@@ -14,6 +14,7 @@ from ..core.time_math import (
     visible_frame_range,
 )
 from .gpu_primitives import (
+    draw_ae_keyframe,
     draw_circle_filled,
     draw_diamond,
     draw_icon_eye,
@@ -25,6 +26,7 @@ from .gpu_primitives import (
     draw_rect,
     draw_rect_gradient_v,
     draw_rect_outline,
+    draw_summary_keyframe_dot,
     draw_text,
 )
 from .layout import Rect, TimelineLayout, compute_layout
@@ -251,6 +253,13 @@ def _draw_layers_and_tracks(
                 bar_col = (layer.label_color[0], layer.label_color[1], layer.label_color[2], 0.68)
                 draw_rect(bar_x1, row_y + 2.0, bar_w, AETheme.ROW_HEIGHT - 4.0, bar_col)
                 draw_rect_outline(bar_x1, row_y + 2.0, bar_w, AETheme.ROW_HEIGHT - 4.0, AETheme.BORDER_DARK)
+
+            # Summary keyframe indicators on parent layer bar
+            summary_frames = {kf.frame for kfs in layer.keyframes.values() for kf in kfs}
+            for sf in summary_frames:
+                sx = frame_to_x(sf, tb.x, scroll_x, ppf)
+                if tb.x - 4.0 <= sx <= tb.right + 4.0:
+                    draw_summary_keyframe_dot(sx, row_y + 2.0)
             gpu.state.scissor_test_set(False)
 
         # Expanded Transform Sub-rows
@@ -261,14 +270,25 @@ def _draw_layers_and_tracks(
                 if sub_y + AETheme.SUB_ROW_HEIGHT < lb.y or sub_y > lb.top:
                     continue
 
+                prop_kfs = layer.keyframes.get(prop_name, [])
+                has_kfs = len(prop_kfs) > 0
+                on_kf = any(kf.frame == current_frame for kf in prop_kfs)
+                sub_cy = sub_y + AETheme.SUB_ROW_HEIGHT * 0.5
+
                 _set_scissor(lb)
                 draw_rect(lb.x, sub_y, lb.w, AETheme.SUB_ROW_HEIGHT, AETheme.BG_ROW_SUB)
                 draw_line(lb.x, sub_y, lb.right, sub_y, AETheme.BORDER_DARK)
 
-                # Keyframe nav diamond + Stopwatch icon + Property Name + Blue Value
-                draw_diamond(lb.x + 22.0, sub_y + AETheme.SUB_ROW_HEIGHT * 0.5, 3.2, AETheme.TEXT_SECONDARY)
-                draw_icon_stopwatch(lb.x + 62.0, sub_y + AETheme.SUB_ROW_HEIGHT * 0.5, False)
-                draw_text(prop_name, lb.x + 74.0, sub_y + 5.0, size=10, color=AETheme.TEXT_SECONDARY)
+                # < ◇ > Keyframe Navigator
+                prev_col = AETheme.TEXT_SECONDARY if any(kf.frame < current_frame for kf in prop_kfs) else AETheme.TEXT_MUTED
+                next_col = AETheme.TEXT_SECONDARY if any(kf.frame > current_frame for kf in prop_kfs) else AETheme.TEXT_MUTED
+                draw_poly_filled(((lb.x + 15.0, sub_cy + 3.0), (lb.x + 15.0, sub_cy - 3.0), (lb.x + 11.0, sub_cy)), prev_col)
+                draw_diamond(lb.x + 22.0, sub_cy, 3.4, AETheme.TEXT_ACCENT if on_kf else AETheme.TEXT_SECONDARY)
+                draw_poly_filled(((lb.x + 29.0, sub_cy + 3.0), (lb.x + 33.0, sub_cy), (lb.x + 29.0, sub_cy - 3.0)), next_col)
+
+                # Stopwatch icon (blue when animated) + Property Name + Blue Value
+                draw_icon_stopwatch(lb.x + 62.0, sub_cy, has_kfs)
+                draw_text(prop_name, lb.x + 74.0, sub_y + 5.0, size=10, color=AETheme.TEXT_PRIMARY if has_kfs else AETheme.TEXT_SECONDARY)
 
                 if lb.w > 280.0:
                     val_str = _format_subprop_value(layer, prop_name)
@@ -278,6 +298,11 @@ def _draw_layers_and_tracks(
                 _set_scissor(tb)
                 draw_rect(tb.x, sub_y, tb.w, AETheme.SUB_ROW_HEIGHT, AETheme.BG_ROW_SUB)
                 draw_line(tb.x, sub_y, tb.right, sub_y, AETheme.BORDER_DARK)
+                for kf in prop_kfs:
+                    kx = frame_to_x(kf.frame, tb.x, scroll_x, ppf)
+                    if tb.x - 8.0 <= kx <= tb.right + 8.0:
+                        kf_selected = (layer.name, prop_name, kf.frame) in state.selected_keyframes
+                        draw_ae_keyframe(kx, sub_cy, kf.interpolation, kf_selected)
                 gpu.state.scissor_test_set(False)
 
 
@@ -347,7 +372,7 @@ def draw_timeline_callback(context: bpy.types.Context) -> None:
         settings.split_ratio,
     )
     state = get_runtime_state()
-    layers = collect_scene_layers(context, state.expanded_layers, state.selected_layers)
+    layers = collect_scene_layers(context, state.expanded_layers, state.selected_layers, state.visible_props)
 
     gpu.state.blend_set("ALPHA")
     try:
