@@ -11,6 +11,7 @@ from gpu_extras.batch import batch_for_shader
 from .theme import RGBA
 
 _SHADER_2D = None
+_SHADER_SMOOTH = None
 
 
 def get_uniform_shader():
@@ -19,6 +20,14 @@ def get_uniform_shader():
     if _SHADER_2D is None:
         _SHADER_2D = gpu.shader.from_builtin("UNIFORM_COLOR")
     return _SHADER_2D
+
+
+def get_smooth_shader():
+    """Lazily fetch Blender 5.x built-in SMOOTH_COLOR shader."""
+    global _SHADER_SMOOTH
+    if _SHADER_SMOOTH is None:
+        _SHADER_SMOOTH = gpu.shader.from_builtin("SMOOTH_COLOR")
+    return _SHADER_SMOOTH
 
 
 def draw_rect(x: float, y: float, w: float, h: float, color: RGBA) -> None:
@@ -31,6 +40,26 @@ def draw_rect(x: float, y: float, w: float, h: float, color: RGBA) -> None:
     batch = batch_for_shader(shader, "TRIS", {"pos": verts}, indices=indices)
     shader.bind()
     shader.uniform_float("color", color)
+    batch.draw(shader)
+
+
+def draw_rect_gradient_v(
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    color_bottom: RGBA,
+    color_top: RGBA,
+) -> None:
+    """Draw a filled 2D rectangle with a smooth vertical gradient."""
+    if w <= 0.0 or h <= 0.0:
+        return
+    shader = get_smooth_shader()
+    verts = ((x, y), (x + w, y), (x + w, y + h), (x, y + h))
+    colors = (color_bottom, color_bottom, color_top, color_top)
+    indices = ((0, 1, 2), (0, 2, 3))
+    batch = batch_for_shader(shader, "TRIS", {"pos": verts, "color": colors}, indices=indices)
+    shader.bind()
     batch.draw(shader)
 
 

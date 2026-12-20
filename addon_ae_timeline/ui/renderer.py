@@ -23,6 +23,7 @@ from .gpu_primitives import (
     draw_line,
     draw_poly_filled,
     draw_rect,
+    draw_rect_gradient_v,
     draw_rect_outline,
     draw_text,
 )
@@ -187,9 +188,7 @@ def _draw_layers_and_tracks(
 
         if row_y + AETheme.ROW_HEIGHT >= lb.y and row_y <= lb.top:
             is_selected = layer.selected or layer.active
-            if is_selected:
-                bg_col = AETheme.BG_ROW_SELECTED
-            elif state.hovered_layer_name == layer.name:
+            if state.hovered_layer_name == layer.name and not is_selected:
                 bg_col = AETheme.BG_ROW_HOVER
             else:
                 bg_col = AETheme.BG_ROW_EVEN if row_idx % 2 == 0 else AETheme.BG_ROW_ODD
@@ -215,9 +214,16 @@ def _draw_layers_and_tracks(
             draw_rect(lb.x + 36.0, row_y + 5.0, 9.0, AETheme.ROW_HEIGHT - 10.0, layer.label_color)
             draw_text(f"{layer.index}", lb.x + 50.0, row_y + 6.0, size=10, color=AETheme.TEXT_SECONDARY)
 
-            # Layer name (dimmed if playhead is outside in/out range)
-            name_col = AETheme.TEXT_PRIMARY if (layer.visible and in_range) else AETheme.TEXT_MUTED
-            draw_text(layer.name[:24], lb.x + 68.0, row_y + 6.0, size=11, color=name_col)
+            # Layer Name cell (bright light-gray pill when selected, matching AE reference)
+            name_cell_x = lb.x + 63.0
+            name_cell_right = (lb.right - 98.0) if lb.w > 280.0 else (lb.right - 6.0)
+            name_cell_w = max(20.0, name_cell_right - name_cell_x)
+            if is_selected:
+                draw_rect(name_cell_x, row_y + 2.0, name_cell_w, AETheme.ROW_HEIGHT - 4.0, AETheme.NAME_SELECTED_BG)
+                name_col = AETheme.TEXT_ON_SELECTED
+            else:
+                name_col = AETheme.TEXT_PRIMARY if (layer.visible and in_range) else AETheme.TEXT_MUTED
+            draw_text(layer.name[:24], name_cell_x + 5.0, row_y + 6.0, size=11, color=name_col)
 
             # Parent & Link column
             if lb.w > 280.0:
@@ -226,29 +232,25 @@ def _draw_layers_and_tracks(
                 draw_text(layer.parent_name[:12], lb.right - 86.0, row_y + 6.0, size=10, color=AETheme.TEXT_SECONDARY)
             gpu.state.scissor_test_set(False)
 
-            # Right Track Row + Draggable AE Duration Bar
+            # Right Track Row + Draggable AE Duration Bar (vertical gradient when selected)
             _set_scissor(tb)
-            if is_selected:
-                track_bg = AETheme.BG_TRACK_SELECTED
-            else:
-                track_bg = AETheme.BG_ROW_EVEN if row_idx % 2 == 0 else AETheme.BG_ROW_ODD
+            track_bg = AETheme.BG_ROW_EVEN if row_idx % 2 == 0 else AETheme.BG_ROW_ODD
             draw_rect(tb.x, row_y, tb.w, AETheme.ROW_HEIGHT, track_bg)
             draw_line(tb.x, row_y, tb.right, row_y, AETheme.BORDER_DARK)
 
             bar_x1 = frame_to_x(layer.frame_in, tb.x, scroll_x, ppf)
             bar_x2 = frame_to_x(layer.frame_out, tb.x, scroll_x, ppf)
             bar_w = max(6.0, bar_x2 - bar_x1)
-            boost = 0.16 if (is_selected or state.drag_bar_layer == layer.name) else 0.0
-            alpha = 0.96 if (is_selected or state.drag_bar_layer == layer.name) else 0.70
-            bar_col = (
-                min(1.0, layer.label_color[0] + boost),
-                min(1.0, layer.label_color[1] + boost),
-                min(1.0, layer.label_color[2] + boost),
-                alpha,
-            )
-            border_col = AETheme.BAR_BORDER_SELECTED if is_selected else AETheme.BORDER_DARK
-            draw_rect(bar_x1, row_y + 2.0, bar_w, AETheme.ROW_HEIGHT - 4.0, bar_col)
-            draw_rect_outline(bar_x1, row_y + 2.0, bar_w, AETheme.ROW_HEIGHT - 4.0, border_col)
+            if is_selected or state.drag_bar_layer == layer.name:
+                r, g, b, _ = layer.label_color
+                col_top = (min(1.0, r + 0.28), min(1.0, g + 0.28), min(1.0, b + 0.28), 0.98)
+                col_bot = (min(1.0, r + 0.05), min(1.0, g + 0.05), min(1.0, b + 0.05), 0.96)
+                draw_rect_gradient_v(bar_x1, row_y + 2.0, bar_w, AETheme.ROW_HEIGHT - 4.0, col_bot, col_top)
+                draw_rect_outline(bar_x1, row_y + 2.0, bar_w, AETheme.ROW_HEIGHT - 4.0, AETheme.BAR_BORDER_SELECTED)
+            else:
+                bar_col = (layer.label_color[0], layer.label_color[1], layer.label_color[2], 0.68)
+                draw_rect(bar_x1, row_y + 2.0, bar_w, AETheme.ROW_HEIGHT - 4.0, bar_col)
+                draw_rect_outline(bar_x1, row_y + 2.0, bar_w, AETheme.ROW_HEIGHT - 4.0, AETheme.BORDER_DARK)
             gpu.state.scissor_test_set(False)
 
         # Expanded Transform Sub-rows
@@ -345,7 +347,7 @@ def draw_timeline_callback(context: bpy.types.Context) -> None:
         settings.split_ratio,
     )
     state = get_runtime_state()
-    layers = collect_scene_layers(context, state.expanded_layers)
+    layers = collect_scene_layers(context, state.expanded_layers, state.selected_layers)
 
     gpu.state.blend_set("ALPHA")
     try:
