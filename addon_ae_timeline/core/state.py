@@ -17,12 +17,18 @@ class TimelineRuntimeState:
     is_dragging_splitter: bool = False
     is_resizing_height: bool = False
 
+    # Layer duration bar drag state ("MOVE", "TRIM_IN", "TRIM_OUT", or None)
+    drag_bar_layer: str | None = None
+    drag_bar_mode: str | None = None
+    drag_initial_frame_in: int = 1
+    drag_initial_frame_out: int = 250
+
     drag_start_x: float = 0.0
     drag_start_y: float = 0.0
     drag_initial_scroll_x: float = 0.0
     drag_initial_scroll_y: float = 0.0
-    drag_initial_split_ratio: float = 0.32
-    drag_initial_panel_height: float = 280.0
+    drag_initial_split_ratio: float = 0.38
+    drag_initial_panel_height: float = 300.0
 
     hovered_zone: str = "NONE"
     hovered_layer_name: str | None = None
@@ -33,6 +39,8 @@ class TimelineRuntimeState:
         self.is_panning = False
         self.is_dragging_splitter = False
         self.is_resizing_height = False
+        self.drag_bar_layer = None
+        self.drag_bar_mode = None
         self.hovered_zone = "NONE"
         self.hovered_layer_name = None
 

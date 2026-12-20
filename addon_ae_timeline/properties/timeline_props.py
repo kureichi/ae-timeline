@@ -1,9 +1,33 @@
-"""Blender custom properties for AE Timeline."""
+"""Blender custom properties for AE Timeline (Scene & Object levels)."""
 
 from __future__ import annotations
 
 import bpy
-from bpy.props import BoolProperty, FloatProperty
+from bpy.props import BoolProperty, FloatProperty, IntProperty
+
+
+class AETimelineObjectSettings(bpy.types.PropertyGroup):
+    """Per-object After Effects layer timing and visibility settings."""
+
+    initialized: BoolProperty(
+        name="Initialized",
+        default=False,
+    )
+    enabled: BoolProperty(
+        name="Layer Enabled",
+        description="AE-style layer visibility switch (eye icon)",
+        default=True,
+    )
+    frame_in: IntProperty(
+        name="In Frame",
+        description="Start frame where this layer becomes visible",
+        default=1,
+    )
+    frame_out: IntProperty(
+        name="Out Frame",
+        description="End frame where this layer remains visible",
+        default=250,
+    )
 
 
 class AETimelineSceneSettings(bpy.types.PropertyGroup):
@@ -17,15 +41,15 @@ class AETimelineSceneSettings(bpy.types.PropertyGroup):
     panel_height: FloatProperty(
         name="Timeline Height",
         description="Height of the docked AE Timeline panel in pixels",
-        default=280.0,
-        min=140.0,
+        default=300.0,
+        min=150.0,
         max=800.0,
     )
     split_ratio: FloatProperty(
         name="Layer Panel Ratio",
         description="Width ratio of the left layer stack panel",
-        default=0.34,
-        min=0.18,
+        default=0.38,
+        min=0.22,
         max=0.65,
     )
     pixels_per_frame: FloatProperty(
@@ -53,12 +77,56 @@ class AETimelineSceneSettings(bpy.types.PropertyGroup):
     )
 
 
+def ensure_object_ae_range(obj: bpy.types.Object, scene: bpy.types.Scene) -> tuple[int, int]:
+    """Ensure an object has initialized AE in/out frames and return (frame_in, frame_out)."""
+    ae = obj.ae_timeline
+    if not ae.initialized:
+        ae.frame_in = int(scene.frame_start)
+        ae.frame_out = int(scene.frame_end)
+        ae.enabled = not obj.hide_viewport
+        ae.initialized = True
+    return int(ae.frame_in), int(ae.frame_out)
+
+
+def sync_scene_layer_visibility(scene: bpy.types.Scene | None) -> None:
+    """Show/hide objects in viewport depending on whether playhead hits their in/out range."""
+    if scene is None or not hasattr(scene, "ae_timeline"):
+        return
+    if not scene.ae_timeline.is_active:
+        return
+
+    current = int(scene.frame_current)
+    for obj in scene.objects:
+        if not hasattr(obj, "ae_timeline"):
+            continue
+        frame_in, frame_out = ensure_object_ae_range(obj, scene)
+        in_range = frame_in <= current <= frame_out
+        should_show = obj.ae_timeline.enabled and in_range
+        target_hide = not should_show
+        if obj.hide_viewport != target_hide:
+            obj.hide_viewport = target_hide
+
+
+@bpy.app.handlers.persistent
+def _on_frame_change_post(scene: bpy.types.Scene, depsgraph=None) -> None:
+    sync_scene_layer_visibility(scene)
+
+
 def register() -> None:
+    bpy.utils.register_class(AETimelineObjectSettings)
     bpy.utils.register_class(AETimelineSceneSettings)
+    bpy.types.Object.ae_timeline = bpy.props.PointerProperty(type=AETimelineObjectSettings)
     bpy.types.Scene.ae_timeline = bpy.props.PointerProperty(type=AETimelineSceneSettings)
+    if _on_frame_change_post not in bpy.app.handlers.frame_change_post:
+        bpy.app.handlers.frame_change_post.append(_on_frame_change_post)
 
 
 def unregister() -> None:
+    if _on_frame_change_post in bpy.app.handlers.frame_change_post:
+        bpy.app.handlers.frame_change_post.remove(_on_frame_change_post)
     if hasattr(bpy.types.Scene, "ae_timeline"):
         del bpy.types.Scene.ae_timeline
+    if hasattr(bpy.types.Object, "ae_timeline"):
+        del bpy.types.Object.ae_timeline
     bpy.utils.unregister_class(AETimelineSceneSettings)
+    bpy.utils.unregister_class(AETimelineObjectSettings)

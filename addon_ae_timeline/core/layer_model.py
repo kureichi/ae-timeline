@@ -10,12 +10,12 @@ if TYPE_CHECKING:
 
 # AE-inspired layer label colors (RGBA)
 AE_LABEL_COLORS: tuple[tuple[float, float, float, float], ...] = (
-    (0.49, 0.42, 0.67, 1.0),  # Lavender (Mesh)
-    (0.32, 0.57, 0.65, 1.0),  # Cyan/Teal (Camera)
-    (0.75, 0.56, 0.28, 1.0),  # Amber/Sand (Light)
-    (0.55, 0.35, 0.45, 1.0),  # Rose (Empty / Null)
-    (0.38, 0.58, 0.42, 1.0),  # Sage Green (Armature / Curve)
-    (0.45, 0.45, 0.50, 1.0),  # Neutral Slate (Other)
+    (0.451, 0.494, 0.788, 1.0),  # Periwinkle Blue (Mesh / Shape)
+    (0.320, 0.570, 0.650, 1.0),  # Cyan/Teal (Camera)
+    (0.750, 0.560, 0.280, 1.0),  # Amber/Sand (Light)
+    (0.722, 0.565, 0.588, 1.0),  # Dusty Rose (Empty / Null)
+    (0.380, 0.580, 0.420, 1.0),  # Sage Green (Armature / Curve)
+    (0.510, 0.365, 0.294, 1.0),  # Warm Brown (Other)
 )
 
 TRANSFORM_PROPERTIES: tuple[str, ...] = (
@@ -34,12 +34,16 @@ class LayerItem:
     index: int
     name: str
     obj_type: str
+    parent_name: str
     visible: bool
     selected: bool
     active: bool
     label_color: tuple[float, float, float, float]
     frame_in: int
     frame_out: int
+    position: tuple[float, float, float]
+    scale: tuple[float, float, float]
+    rotation_deg: tuple[float, float, float]
     expanded: bool = False
     properties: tuple[str, ...] = field(default_factory=lambda: TRANSFORM_PROPERTIES)
 
@@ -61,28 +65,37 @@ def collect_scene_layers(
     expanded_layers: set[str] | None = None,
 ) -> list[LayerItem]:
     """Collect objects from the active Blender scene as AE-style LayerItems."""
+    import math
+
+    from ..properties.timeline_props import ensure_object_ae_range
+
     scene = context.scene
     if scene is None:
         return []
 
     expanded_set = expanded_layers or set()
     active_obj = getattr(context, "active_object", None)
-    frame_in = int(scene.frame_start)
-    frame_out = int(scene.frame_end)
 
     layers: list[LayerItem] = []
     for idx, obj in enumerate(scene.objects, start=1):
+        frame_in, frame_out = ensure_object_ae_range(obj, scene)
+        ae = obj.ae_timeline
+        rot = obj.rotation_euler
         layers.append(
             LayerItem(
                 index=idx,
                 name=obj.name,
                 obj_type=obj.type,
-                visible=not obj.hide_viewport,
+                parent_name=obj.parent.name if obj.parent else "None",
+                visible=bool(ae.enabled),
                 selected=obj.select_get(),
                 active=(obj == active_obj),
                 label_color=_label_color_for_type(obj.type),
                 frame_in=frame_in,
                 frame_out=frame_out,
+                position=(float(obj.location.x), float(obj.location.y), float(obj.location.z)),
+                scale=(float(obj.scale.x) * 100.0, float(obj.scale.y) * 100.0, float(obj.scale.z) * 100.0),
+                rotation_deg=(math.degrees(rot.x), math.degrees(rot.y), math.degrees(rot.z)),
                 expanded=(obj.name in expanded_set),
             )
         )
