@@ -35,3 +35,5 @@ Key features to be implemented:
 - **Code Cleanliness**:
   - Proper separation of concerns (UI drawing separated from business logic).
   - Safe GPU resource cleanup in draw handlers and modal operators.
+- **UI Reference Rule**:
+  - Whenever the user describes a new UI element or layout without attaching a reference screenshot, remind them to provide a UI reference image before implementing it.
