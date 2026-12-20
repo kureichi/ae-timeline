@@ -209,7 +209,9 @@ def _draw_layers_and_tracks(
 
         if row_y + AETheme.ROW_HEIGHT >= lb.y and row_y <= lb.top:
             is_selected = layer.selected or layer.active
-            if state.hovered_layer_name == layer.name and not is_selected:
+            if is_selected:
+                bg_col = AETheme.BG_LAYER_SELECTED
+            elif state.hovered_layer_name == layer.name:
                 bg_col = AETheme.BG_ROW_HOVER
             else:
                 bg_col = AETheme.BG_ROW_EVEN if row_idx % 2 == 0 else AETheme.BG_ROW_ODD
@@ -239,7 +241,12 @@ def _draw_layers_and_tracks(
             name_cell_x = lb.x + 63.0
             name_cell_right = (lb.right - 98.0) if lb.w > 280.0 else (lb.right - 6.0)
             name_cell_w = max(20.0, name_cell_right - name_cell_x)
-            if is_selected:
+            # Selected only because a property was selected first -> white border, no fill
+            border_only = layer.name in state.implicit_layers and layer.name not in state.selected_layers
+            if is_selected and border_only:
+                draw_rect_outline(name_cell_x, row_y + 2.0, name_cell_w, AETheme.ROW_HEIGHT - 4.0, AETheme.BAR_BORDER_SELECTED)
+                name_col = AETheme.TEXT_PRIMARY
+            elif is_selected:
                 draw_rect(name_cell_x, row_y + 2.0, name_cell_w, AETheme.ROW_HEIGHT - 4.0, AETheme.NAME_SELECTED_BG)
                 name_col = AETheme.TEXT_ON_SELECTED
             else:
@@ -255,7 +262,10 @@ def _draw_layers_and_tracks(
 
             # Right Track Row + Draggable AE Duration Bar (vertical gradient when selected)
             _set_scissor(tb)
-            track_bg = AETheme.BG_ROW_EVEN if row_idx % 2 == 0 else AETheme.BG_ROW_ODD
+            if is_selected:
+                track_bg = AETheme.BG_TRACK_LAYER_SELECTED
+            else:
+                track_bg = AETheme.BG_ROW_EVEN if row_idx % 2 == 0 else AETheme.BG_ROW_ODD
             draw_rect(tb.x, row_y, tb.w, AETheme.ROW_HEIGHT, track_bg)
             draw_line(tb.x, row_y, tb.right, row_y, AETheme.BORDER_DARK)
 
@@ -267,7 +277,10 @@ def _draw_layers_and_tracks(
                 col_top = (min(1.0, r + 0.28), min(1.0, g + 0.28), min(1.0, b + 0.28), 0.98)
                 col_bot = (min(1.0, r + 0.05), min(1.0, g + 0.05), min(1.0, b + 0.05), 0.96)
                 draw_rect_gradient_v(bar_x1, row_y + 2.0, bar_w, AETheme.ROW_HEIGHT - 4.0, col_bot, col_top)
-                draw_rect_outline(bar_x1, row_y + 2.0, bar_w, AETheme.ROW_HEIGHT - 4.0, AETheme.BAR_BORDER_SELECTED)
+                # AE style: white edge only on the top and left side of the selected bar
+                bar_top = row_y + AETheme.ROW_HEIGHT - 2.0
+                draw_line(bar_x1, bar_top - 0.5, bar_x1 + bar_w, bar_top - 0.5, AETheme.BAR_BORDER_SELECTED, width=1.5)
+                draw_line(bar_x1 + 0.5, row_y + 2.0, bar_x1 + 0.5, bar_top, AETheme.BAR_BORDER_SELECTED, width=1.5)
             else:
                 bar_col = (layer.label_color[0], layer.label_color[1], layer.label_color[2], 0.68)
                 draw_rect(bar_x1, row_y + 2.0, bar_w, AETheme.ROW_HEIGHT - 4.0, bar_col)
@@ -287,10 +300,9 @@ def _draw_layers_and_tracks(
                 on_kf = any(kf.frame == current_frame for kf in prop_kfs)
                 sub_cy = sub_y + AETheme.SUB_ROW_HEIGHT * 0.5
                 prop_selected = (layer.name, prop_name) in selected_prop_keys
-                sub_bg = AETheme.BG_ROW_SUB_SELECTED if prop_selected else AETheme.BG_ROW_SUB
 
                 _set_scissor(lb)
-                draw_rect(lb.x, sub_y, lb.w, AETheme.SUB_ROW_HEIGHT, sub_bg)
+                draw_rect(lb.x, sub_y, lb.w, AETheme.SUB_ROW_HEIGHT, AETheme.BG_ROW_SUB)
                 draw_line(lb.x, sub_y, lb.right, sub_y, AETheme.BORDER_DARK)
 
                 # < ◇ > Keyframe Navigator (enlarged)
@@ -302,7 +314,13 @@ def _draw_layers_and_tracks(
 
                 # Stopwatch icon (blue when animated) + Property Name + Blue Value
                 draw_icon_stopwatch(lb.x + 62.0, sub_cy, has_kfs)
-                draw_text(prop_name, lb.x + 74.0, sub_y + 5.0, size=10, color=AETheme.TEXT_PRIMARY if (has_kfs or prop_selected) else AETheme.TEXT_SECONDARY)
+                if prop_selected:
+                    # Lighter pill only behind the property name (not the whole row)
+                    pill_x = lb.x + 72.0
+                    pill_right = (lb.right - 140.0) if lb.w > 280.0 else (lb.right - 6.0)
+                    pill_w = min(96.0, pill_right - pill_x)
+                    draw_rect(pill_x, sub_y + 2.0, pill_w, AETheme.SUB_ROW_HEIGHT - 4.0, AETheme.BG_PROP_NAME_SELECTED)
+                draw_text(prop_name, lb.x + 76.0, sub_y + 5.0, size=10, color=AETheme.TEXT_PRIMARY if (has_kfs or prop_selected) else AETheme.TEXT_SECONDARY)
 
                 if lb.w > 280.0:
                     val_str = _format_subprop_value(layer, prop_name)
@@ -310,7 +328,7 @@ def _draw_layers_and_tracks(
                 gpu.state.scissor_test_set(False)
 
                 _set_scissor(tb)
-                draw_rect(tb.x, sub_y, tb.w, AETheme.SUB_ROW_HEIGHT, sub_bg)
+                draw_rect(tb.x, sub_y, tb.w, AETheme.SUB_ROW_HEIGHT, AETheme.BG_ROW_SUB)
                 draw_line(tb.x, sub_y, tb.right, sub_y, AETheme.BORDER_DARK)
                 for kf in prop_kfs:
                     kx = frame_to_x(kf.frame, tb.x, scroll_x, ppf)
@@ -344,10 +362,10 @@ def _draw_playhead(context: bpy.types.Context, layout: TimelineLayout, settings)
     current_frame = context.scene.frame_current
     px = frame_to_x(current_frame, ruler.x, settings.scroll_x, settings.pixels_per_frame)
 
-    # One-frame-wide translucent white box on the right side of the CTI line (AE style)
+    # One-frame-wide translucent white box right of the CTI line; only when zoomed in close enough
     frame_w = max(1.0, float(settings.pixels_per_frame))
     box_top = ruler.y + 22.0
-    if px + frame_w >= ruler.x and px <= ruler.right:
+    if frame_w >= AETheme.PLAYHEAD_BOX_MIN_PPF and px + frame_w >= ruler.x and px <= ruler.right:
         _set_scissor(Rect(ruler.x, tb.y, ruler.w, box_top - tb.y))
         gpu.state.blend_set("ALPHA")
         draw_rect(px, tb.y, frame_w, box_top - tb.y, AETheme.PLAYHEAD_FRAME_BOX)

@@ -105,6 +105,14 @@ class TestRuntimeState(unittest.TestCase):
         self.assertFalse(state.is_panning)
         self.assertEqual(state.hovered_zone, "NONE")
 
+    def test_clear_prop_selection_also_clears_implicit_layers(self) -> None:
+        state = TimelineRuntimeState()
+        state.selected_props.add(("Cube", "Position"))
+        state.implicit_layers.add("Cube")
+        state.clear_prop_selection()
+        self.assertFalse(state.selected_props)
+        self.assertFalse(state.implicit_layers)
+
     def test_reset_clears_splitter_grip_but_keeps_selection(self) -> None:
         state = TimelineRuntimeState(is_dragging_splitter=True, splitter_grip="COLUMN_DIVIDER")
         state.selected_props.add(("Cube", "Position"))

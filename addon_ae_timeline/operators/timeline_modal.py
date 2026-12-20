@@ -460,7 +460,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         state = get_runtime_state()
         state.selected_layers.clear()
         state.selected_keyframes.clear()
-        state.selected_props.clear()
+        state.clear_prop_selection()
         bpy.ops.object.select_all(action="DESELECT")
         context.view_layer.objects.active = None
 
@@ -468,13 +468,57 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         state = get_runtime_state()
         if not additive:
             state.selected_layers.clear()
-            state.selected_props.clear()
+            state.clear_prop_selection()
             bpy.ops.object.select_all(action="DESELECT")
 
         state.selected_layers.add(obj.name)
         if not obj.hide_viewport:
             obj.select_set(True)
             context.view_layer.objects.active = obj
+
+    def _layer_is_explicit(self, obj: bpy.types.Object) -> bool:
+        """True when the layer was selected on its own (not only through a property)."""
+        state = get_runtime_state()
+        return obj.name in state.selected_layers or (obj.select_get() and obj.name not in state.implicit_layers)
+
+    def _implicit_select_layer(self, context: bpy.types.Context, obj: bpy.types.Object) -> None:
+        """Select a layer because one of its properties was selected first (border-only visual)."""
+        state = get_runtime_state()
+        if self._layer_is_explicit(obj):
+            return
+        state.implicit_layers.add(obj.name)
+        if not obj.hide_viewport:
+            obj.select_set(True)
+            context.view_layer.objects.active = obj
+
+    def _select_property(
+        self,
+        context: bpy.types.Context,
+        obj: bpy.types.Object,
+        prop_name: str,
+        additive: bool,
+    ) -> None:
+        state = get_runtime_state()
+        key = (obj.name, prop_name)
+        if additive:
+            if key in state.selected_props:
+                state.selected_props.discard(key)
+                if not any(k[0] == obj.name for k in state.selected_props):
+                    state.implicit_layers.discard(obj.name)
+                return
+            state.selected_props.add(key)
+            self._implicit_select_layer(context, obj)
+            return
+
+        explicit = self._layer_is_explicit(obj)
+        state.selected_keyframes.clear()
+        state.clear_prop_selection()
+        if not explicit:
+            state.selected_layers.clear()
+            bpy.ops.object.select_all(action="DESELECT")
+        state.selected_props = {key}
+        if not explicit:
+            self._implicit_select_layer(context, obj)
 
     def _start_box_select(self, zone: str, mx: float, my: float) -> None:
         state = get_runtime_state()
@@ -498,7 +542,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         if state.box_zone == "TRACK_BODY":
             if not additive:
                 state.selected_keyframes.clear()
-                state.selected_props.clear()
+                state.clear_prop_selection()
             for layer in layers:
                 cursor_y -= AETheme.ROW_HEIGHT
                 if not layer.expanded:
@@ -517,7 +561,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         if state.box_zone == "LAYER_BODY":
             if not additive:
                 state.selected_layers.clear()
-                state.selected_props.clear()
+                state.clear_prop_selection()
                 bpy.ops.object.select_all(action="DESELECT")
             for layer in layers:
                 row_y = cursor_y - AETheme.ROW_HEIGHT
@@ -534,6 +578,9 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                         cursor_y = sub_y
                         if sub_y + AETheme.SUB_ROW_HEIGHT >= by1 and sub_y <= by2:
                             state.selected_props.add((layer.name, prop_name))
+                            prop_obj = context.scene.objects.get(layer.name)
+                            if prop_obj is not None:
+                                self._implicit_select_layer(context, prop_obj)
 
     def _handle_layer_click(
         self,
@@ -594,12 +641,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
 
             # Property name / value area: select the property row (shift = toggle)
             if mx > 70.0:
-                key = (layer_name, prop_name)
-                if event.shift:
-                    state.selected_props.symmetric_difference_update({key})
-                else:
-                    state.selected_props = {key}
-                    state.selected_keyframes.clear()
+                self._select_property(context, obj, prop_name, additive=event.shift)
                 return
 
             self._start_box_select("LAYER_BODY", mx, my)
@@ -667,7 +709,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                         state.selected_keyframes.add(hit_kf)
                 elif hit_kf not in state.selected_keyframes:
                     state.selected_keyframes = {hit_kf}
-                    state.selected_props.clear()
+                    state.clear_prop_selection()
                 state.is_dragging_keyframes = True
                 state.drag_start_x = mx
                 state.drag_kf_last_delta = 0

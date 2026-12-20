@@ -16,13 +16,15 @@ class AETheme:
     BG_ROW_EVEN: RGBA = (0.137, 0.137, 0.137, 0.96)    # #232323
     BG_ROW_ODD: RGBA = (0.153, 0.153, 0.153, 0.96)     # #272727
     BG_ROW_SUB: RGBA = (0.118, 0.118, 0.118, 0.96)     # #1E1E1E
-    BG_ROW_SUB_SELECTED: RGBA = (0.205, 0.220, 0.250, 0.96)  # property row / keyframe selected
+    BG_PROP_NAME_SELECTED: RGBA = (0.300, 0.300, 0.300, 1.0)  # lighter pill behind a selected property name
+    BG_LAYER_SELECTED: RGBA = (0.240, 0.240, 0.250, 0.98)     # selected layer row (sidebar)
+    BG_TRACK_LAYER_SELECTED: RGBA = (0.200, 0.200, 0.210, 0.96)  # selected layer row (track area)
     BG_ROW_SELECTED: RGBA = (0.255, 0.325, 0.435, 0.98)
     BG_TRACK_SELECTED: RGBA = (0.195, 0.220, 0.260, 0.96)
     BG_ROW_HOVER: RGBA = (0.188, 0.188, 0.200, 0.96)
     NAME_SELECTED_BG: RGBA = (0.640, 0.640, 0.640, 1.0)
     TEXT_ON_SELECTED: RGBA = (0.100, 0.100, 0.100, 1.0)
-    BAR_BORDER_SELECTED: RGBA = (0.780, 0.850, 0.980, 0.95)
+    BAR_BORDER_SELECTED: RGBA = (0.960, 0.960, 0.960, 1.0)  # white top/left edge of a selected bar
     BG_FOOTER: RGBA = (0.110, 0.110, 0.110, 0.98)
 
     # Borders & Dividers
@@ -45,6 +47,7 @@ class AETheme:
     PLAYHEAD: RGBA = (0.243, 0.608, 1.000, 1.0)        # #3E9BFF
     PLAYHEAD_LINE: RGBA = (0.243, 0.608, 1.000, 0.90)
     PLAYHEAD_FRAME_BOX: RGBA = (1.000, 1.000, 1.000, 0.12)  # one-frame-wide box right of the CTI line
+    PLAYHEAD_BOX_MIN_PPF: float = 12.0  # box only shows when zoomed in at least this many px/frame
 
     # Text
     TEXT_PRIMARY: RGBA = (0.830, 0.830, 0.830, 1.0)

@@ -49,6 +49,14 @@ class TimelineRuntimeState:
     selected_layers: set[str] = field(default_factory=set)
     selected_keyframes: set[tuple[str, str, int]] = field(default_factory=set)
     selected_props: set[tuple[str, str]] = field(default_factory=set)
+    # Layers that became selected only because one of their properties was selected first.
+    # They get a white border around the name instead of the full selected-name pill.
+    implicit_layers: set[str] = field(default_factory=set)
+
+    def clear_prop_selection(self) -> None:
+        """Forget selected properties and the layers that were selected only through them."""
+        self.selected_props.clear()
+        self.implicit_layers.clear()
 
     def reset_interactions(self) -> None:
         self.is_scrubbing = False
