@@ -4,6 +4,28 @@ from __future__ import annotations
 
 import bpy
 
+from types import SimpleNamespace
+
+from ..core.graph_model import (
+    GraphView,
+    apply_graph_transform,
+    box_anchor,
+    build_drag_snapshot,
+    collect_graph_channels,
+    finalize_graph_transform,
+    handle_scales_time,
+    handle_scales_value,
+    hit_box_handle,
+    hit_handle,
+    hit_key,
+    plot_area,
+    point_in_box,
+    resolve_view,
+    screen_box,
+    selected_screen_points,
+    set_key_handle,
+    shown_properties,
+)
 from ..core.keyframe_model import (
     PROP_SPECS,
     clear_property_keyframes,
@@ -205,6 +227,16 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
+        if state.graph_drag:
+            if event.type == "MOUSEMOVE":
+                self._graph_drag_move(context, layout, settings, mx, my)
+                _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+            if event.type == "LEFTMOUSE" and event.value == "RELEASE":
+                self._graph_drag_finish(context)
+                _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+
         if state.is_box_selecting:
             if event.type == "MOUSEMOVE":
                 state.box_end_x = mx
@@ -316,7 +348,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 context,
                 "SCROLL_X"
                 if hovered_value is not None
-                else self._hover_cursor_kind(context, zone, state.hovered_layer_name, hovered_prop, layout, settings, mx),
+                else self._hover_cursor_kind(context, zone, state.hovered_layer_name, hovered_prop, layout, settings, mx, my),
             )
             if state.hovered_zone != prev_zone or state.hovered_layer_name != prev_layer:
                 _tag_redraw_view3d(context)
@@ -407,13 +439,159 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 return {"RUNNING_MODAL"}
 
             if zone == "TRACK_BODY":
-                self._handle_track_click(context, layout, mx, my, settings, event)
+                if settings.show_graph_editor:
+                    self._handle_graph_click(context, layout, mx, my, settings, event)
+                else:
+                    self._handle_track_click(context, layout, mx, my, settings, event)
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
             return {"RUNNING_MODAL"}
 
         return {"PASS_THROUGH"}
+
+    # ------------------------------------------------------------ graph editor
+
+    def _graph_context(self, context: bpy.types.Context, layout, settings) -> SimpleNamespace:
+        """Channels + value<->screen mapping shared by graph hit-testing and dragging."""
+        state = get_runtime_state()
+        tb = layout.track_body
+        channels = collect_graph_channels(
+            context.scene,
+            shown_properties(state.selected_props, state.selected_keyframes),
+            state.selected_keyframes,
+        )
+        view = resolve_view(channels, state.graph_view_lock)
+        plot_y, plot_h = plot_area(tb.y, tb.h)
+        return SimpleNamespace(
+            channels=channels,
+            view=view,
+            plot_y=plot_y,
+            plot_h=plot_h,
+            to_x=lambda f: frame_to_x(f, tb.x, settings.scroll_x, settings.pixels_per_frame),
+            to_y=lambda v: view.to_y(v, plot_y, plot_h),
+        )
+
+    def _begin_graph_drag(self, context, mode: str, g, mx: float, my: float) -> None:
+        state = get_runtime_state()
+        state.graph_drag = mode
+        state.graph_moved = False
+        state.graph_start = (mx, my)
+        state.graph_view_lock = (g.view.vmin, g.view.vmax)
+        if mode in {"MOVE", "SCALE"}:
+            state.graph_entries = build_drag_snapshot(context.scene, state.selected_keyframes)
+
+    def _handle_graph_click(self, context, layout, mx: float, my: float, settings, event) -> None:
+        state = get_runtime_state()
+        g = self._graph_context(context, layout, settings)
+
+        hit = hit_handle(g.channels, mx, my, g.to_x, g.to_y)
+        if hit is not None:
+            ch, key, side = hit
+            state.graph_handle_info = (ch, key.point_index, side)
+            self._begin_graph_drag(context, "HANDLE", g, mx, my)
+            return
+
+        hit = hit_key(g.channels, mx, my, g.to_x, g.to_y)
+        if hit is not None:
+            ch, key = hit
+            ident = (ch.layer, ch.prop, key.frame)
+            if event.shift:
+                if ident in state.selected_keyframes:
+                    state.selected_keyframes.discard(ident)
+                    return
+                state.selected_keyframes.add(ident)
+            elif ident not in state.selected_keyframes:
+                state.selected_keyframes = {ident}
+            self._begin_graph_drag(context, "MOVE", g, mx, my)
+            return
+
+        box = screen_box(selected_screen_points(g.channels, g.to_x, g.to_y))
+        if box is not None:
+            handle = hit_box_handle(box, mx, my)
+            if handle:
+                state.graph_box_handle = handle
+                state.graph_anchor = box_anchor(box, handle)
+                self._begin_graph_drag(context, "SCALE", g, mx, my)
+                return
+            if point_in_box(box, mx, my):
+                self._begin_graph_drag(context, "MOVE", g, mx, my)
+                return
+
+        self._start_box_select("TRACK_BODY", mx, my)
+
+    def _graph_drag_move(self, context, layout, settings, mx: float, my: float) -> None:
+        state = get_runtime_state()
+        scene = context.scene
+        tb = layout.track_body
+        ppf = max(0.001, settings.pixels_per_frame)
+        view = GraphView(*state.graph_view_lock)
+        plot_y, plot_h = plot_area(tb.y, tb.h)
+        sx0, sy0 = state.graph_start
+        if abs(mx - sx0) >= 2.0 or abs(my - sy0) >= 2.0:
+            state.graph_moved = True
+        if not state.graph_moved:
+            return
+
+        if state.graph_drag == "HANDLE":
+            ch, point_index, side = state.graph_handle_info
+            frame_x = x_to_frame(mx, tb.x, settings.scroll_x, ppf)
+            set_key_handle(scene, ch, point_index, side, frame_x, view.from_y(my, plot_y, plot_h))
+        elif state.graph_drag == "MOVE":
+            dx = int(round((mx - sx0) / ppf))
+            dy = (my - sy0) * view.span / max(1.0, plot_h)
+            apply_graph_transform(scene, state.graph_entries, dx, dy)
+        elif state.graph_drag == "SCALE":
+            ax_s, ay_s = state.graph_anchor
+            handle = state.graph_box_handle
+            sx = sy = 1.0
+            if handle_scales_time(handle) and abs(sx0 - ax_s) >= 4.0:
+                sx = (mx - ax_s) / (sx0 - ax_s)
+            if handle_scales_value(handle) and abs(sy0 - ay_s) >= 4.0:
+                sy = (my - ay_s) / (sy0 - ay_s)
+            apply_graph_transform(
+                scene,
+                state.graph_entries,
+                0,
+                0.0,
+                sx,
+                sy,
+                x_to_frame(ax_s, tb.x, settings.scroll_x, ppf),
+                view.from_y(ay_s, plot_y, plot_h),
+            )
+        scene.frame_set(scene.frame_current)
+
+    def _graph_drag_finish(self, context) -> None:
+        state = get_runtime_state()
+        if state.graph_drag in {"MOVE", "SCALE"} and state.graph_moved:
+            mapping = finalize_graph_transform(context.scene, state.graph_entries)
+            state.selected_keyframes = {
+                (layer, prop, mapping.get((layer, prop, frame), frame))
+                for layer, prop, frame in state.selected_keyframes
+            }
+        if state.graph_moved:
+            context.scene.frame_set(context.scene.frame_current)
+            self._undo_push("AE Timeline: Edit Graph")
+        state.graph_drag = ""
+        state.graph_entries = []
+        state.graph_view_lock = None
+        state.graph_handle_info = None
+        state.graph_box_handle = ""
+        state.graph_moved = False
+
+    def _graph_hover_cursor(self, context, layout, settings, mx: float, my: float) -> str:
+        g = self._graph_context(context, layout, settings)
+        box = screen_box(selected_screen_points(g.channels, g.to_x, g.to_y))
+        if box is None:
+            return ""
+        handle = hit_box_handle(box, mx, my)
+        if handle is None:
+            return ""
+        if handle in {"L", "R"}:
+            return "MOVE_X"
+        if handle in {"T", "B"}:
+            return "MOVE_Y"
+        return "SCROLL_XY"
 
     def _undo_push(self, message: str) -> None:
         try:
@@ -490,9 +668,12 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         layout,
         settings,
         mx: float,
+        my: float,
     ) -> str:
         """Cursor for the hovered spot: resize arrows on grips and on layer bar edges."""
         kind = cursor_for_zone(zone)
+        if not kind and zone == "TRACK_BODY" and settings.show_graph_editor:
+            return self._graph_hover_cursor(context, layout, settings, mx, my)
         if kind or zone != "TRACK_BODY" or layer_name is None or prop_name is not None:
             return kind
         obj = context.scene.objects.get(layer_name)
@@ -662,6 +843,17 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
 
         layers = collect_scene_layers(context, state.expanded_layers, state.selected_layers, state.visible_props)
         cursor_y = layout.layer_body.top + settings.scroll_y
+
+        if state.box_zone == "TRACK_BODY" and settings.show_graph_editor:
+            g = self._graph_context(context, layout, settings)
+            if not additive:
+                state.selected_keyframes.clear()
+            for ch in g.channels:
+                for key in ch.keys:
+                    kx, ky = g.to_x(key.frame), g.to_y(key.value)
+                    if bx1 <= kx <= bx2 and by1 <= ky <= by2:
+                        state.selected_keyframes.add((ch.layer, ch.prop, key.frame))
+            return
 
         if state.box_zone == "TRACK_BODY":
             if not additive:
