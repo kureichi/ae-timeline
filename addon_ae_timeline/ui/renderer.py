@@ -26,7 +26,6 @@ from .gpu_primitives import (
     draw_rect,
     draw_rect_gradient_v,
     draw_rect_outline,
-    draw_summary_keyframe_dot,
     draw_text,
 )
 from .layout import Rect, TimelineLayout, compute_layout
@@ -253,13 +252,6 @@ def _draw_layers_and_tracks(
                 bar_col = (layer.label_color[0], layer.label_color[1], layer.label_color[2], 0.68)
                 draw_rect(bar_x1, row_y + 2.0, bar_w, AETheme.ROW_HEIGHT - 4.0, bar_col)
                 draw_rect_outline(bar_x1, row_y + 2.0, bar_w, AETheme.ROW_HEIGHT - 4.0, AETheme.BORDER_DARK)
-
-            # Summary keyframe indicators on parent layer bar
-            summary_frames = {kf.frame for kfs in layer.keyframes.values() for kf in kfs}
-            for sf in summary_frames:
-                sx = frame_to_x(sf, tb.x, scroll_x, ppf)
-                if tb.x - 4.0 <= sx <= tb.right + 4.0:
-                    draw_summary_keyframe_dot(sx, row_y + 2.0)
             gpu.state.scissor_test_set(False)
 
         # Expanded Transform Sub-rows
@@ -279,12 +271,12 @@ def _draw_layers_and_tracks(
                 draw_rect(lb.x, sub_y, lb.w, AETheme.SUB_ROW_HEIGHT, AETheme.BG_ROW_SUB)
                 draw_line(lb.x, sub_y, lb.right, sub_y, AETheme.BORDER_DARK)
 
-                # < ◇ > Keyframe Navigator
+                # < ◇ > Keyframe Navigator (enlarged)
                 prev_col = AETheme.TEXT_SECONDARY if any(kf.frame < current_frame for kf in prop_kfs) else AETheme.TEXT_MUTED
                 next_col = AETheme.TEXT_SECONDARY if any(kf.frame > current_frame for kf in prop_kfs) else AETheme.TEXT_MUTED
-                draw_poly_filled(((lb.x + 15.0, sub_cy + 3.0), (lb.x + 15.0, sub_cy - 3.0), (lb.x + 11.0, sub_cy)), prev_col)
-                draw_diamond(lb.x + 22.0, sub_cy, 3.4, AETheme.TEXT_ACCENT if on_kf else AETheme.TEXT_SECONDARY)
-                draw_poly_filled(((lb.x + 29.0, sub_cy + 3.0), (lb.x + 33.0, sub_cy), (lb.x + 29.0, sub_cy - 3.0)), next_col)
+                draw_poly_filled(((lb.x + 15.0, sub_cy + 4.0), (lb.x + 15.0, sub_cy - 4.0), (lb.x + 9.5, sub_cy)), prev_col)
+                draw_diamond(lb.x + 23.0, sub_cy, 4.4, AETheme.TEXT_ACCENT if on_kf else AETheme.TEXT_SECONDARY)
+                draw_poly_filled(((lb.x + 31.0, sub_cy + 4.0), (lb.x + 36.5, sub_cy), (lb.x + 31.0, sub_cy - 4.0)), next_col)
 
                 # Stopwatch icon (blue when animated) + Property Name + Blue Value
                 draw_icon_stopwatch(lb.x + 62.0, sub_cy, has_kfs)
@@ -389,6 +381,19 @@ def draw_timeline_callback(context: bpy.types.Context) -> None:
         sp = layout.splitter
         sp_col = AETheme.SPLITTER_HOVER if (state.hovered_zone == "SPLITTER" or state.is_dragging_splitter) else AETheme.SPLITTER
         draw_rect(sp.x, sp.y, sp.w, sp.h, sp_col)
+
+        # Marquee Selection Box (AE / Windows gray translucent box)
+        if state.is_box_selecting:
+            bx1 = min(state.box_start_x, state.box_end_x)
+            bx2 = max(state.box_start_x, state.box_end_x)
+            by1 = min(state.box_start_y, state.box_end_y)
+            by2 = max(state.box_start_y, state.box_end_y)
+            if (bx2 - bx1) >= 3.0 or (by2 - by1) >= 3.0:
+                clip_rect = layout.layer_body if state.box_zone == "LAYER_BODY" else layout.track_body
+                _set_scissor(clip_rect)
+                draw_rect(bx1, by1, bx2 - bx1, by2 - by1, (0.85, 0.85, 0.85, 0.14))
+                draw_rect_outline(bx1, by1, bx2 - bx1, by2 - by1, (0.85, 0.85, 0.85, 0.78))
+                gpu.state.scissor_test_set(False)
 
         # Playhead / CTI
         _draw_playhead(context, layout, settings)

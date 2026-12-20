@@ -135,20 +135,20 @@ def draw_diamond(cx: float, cy: float, radius: float, color: RGBA) -> None:
 
 def draw_ae_keyframe(cx: float, cy: float, interpolation: str, selected: bool) -> None:
     """Draw an AE-style keyframe icon (Linear diamond, Bezier hourglass, or Hold square)."""
-    fill_col: RGBA = (0.58, 0.62, 0.68, 1.0) if selected else (0.62, 0.62, 0.62, 1.0)
-    border_col: RGBA = (0.243, 0.608, 1.0, 1.0) if selected else (0.14, 0.14, 0.14, 1.0)
-    border_w = 2.0 if selected else 1.0
+    fill_col: RGBA = (0.62, 0.66, 0.72, 1.0) if selected else (0.64, 0.64, 0.64, 1.0)
+    border_col: RGBA = (0.243, 0.608, 1.0, 1.0) if selected else (0.12, 0.12, 0.12, 1.0)
+    border_w = 2.2 if selected else 1.2
 
     if interpolation == "BEZIER":
-        # AE Easy Ease Hourglass
-        hw = 4.2
-        hh = 5.0
-        waist = 1.4
+        # AE Easy Ease Hourglass (wider and chunkier)
+        hw = 6.0
+        hh = 6.0
+        waist = 2.1
         top_tri = ((cx - hw, cy + hh), (cx + hw, cy + hh), (cx + waist, cy), (cx - waist, cy))
         bot_tri = ((cx - waist, cy), (cx + waist, cy), (cx + hw, cy - hh), (cx - hw, cy - hh))
         if selected:
             glow = (0.243, 0.608, 1.0, 0.95)
-            pad = 1.6
+            pad = 1.8
             g_top = ((cx - hw - pad, cy + hh + pad), (cx + hw + pad, cy + hh + pad), (cx + waist + pad, cy), (cx - waist - pad, cy))
             g_bot = ((cx - waist - pad, cy), (cx + waist + pad, cy), (cx + hw + pad, cy - hh - pad), (cx - hw - pad, cy - hh - pad))
             draw_poly_filled(g_top, glow)
@@ -164,16 +164,16 @@ def draw_ae_keyframe(cx: float, cy: float, interpolation: str, selected: bool) -
         draw_polyline(outline, border_col, width=border_w)
     elif interpolation == "CONSTANT":
         # AE Hold Square
-        r = 4.0
+        r = 5.2
         if selected:
-            draw_rect(cx - r - 1.5, cy - r - 1.5, (r + 1.5) * 2.0, (r + 1.5) * 2.0, border_col)
+            draw_rect(cx - r - 1.8, cy - r - 1.8, (r + 1.8) * 2.0, (r + 1.8) * 2.0, border_col)
         draw_rect(cx - r, cy - r, r * 2.0, r * 2.0, fill_col)
         draw_rect_outline(cx - r, cy - r, r * 2.0, r * 2.0, border_col)
     else:
         # AE Linear Diamond
-        r = 4.8
+        r = 6.0
         if selected:
-            draw_diamond(cx, cy, r + 1.6, border_col)
+            draw_diamond(cx, cy, r + 1.8, border_col)
         draw_diamond(cx, cy, r, fill_col)
         outline = (
             (cx, cy + r), (cx + r, cy), (cx, cy - r), (cx - r, cy), (cx, cy + r)
@@ -181,63 +181,52 @@ def draw_ae_keyframe(cx: float, cy: float, interpolation: str, selected: bool) -
         draw_polyline(outline, border_col, width=border_w)
 
 
-def draw_summary_keyframe_dot(cx: float, bar_bottom_y: float) -> None:
-    """Draw the small pentagon summary keyframe indicator at the bottom of a layer bar."""
-    verts = (
-        (cx - 3.0, bar_bottom_y),
-        (cx + 3.0, bar_bottom_y),
-        (cx + 3.0, bar_bottom_y + 3.5),
-        (cx, bar_bottom_y + 6.0),
-        (cx - 3.0, bar_bottom_y + 3.5),
-    )
-    draw_poly_filled(verts, (0.70, 0.70, 0.70, 0.90))
-
-
 def draw_icon_eye(cx: float, cy: float, active: bool, color_on: RGBA, color_off: RGBA) -> None:
     """Draw an AE-style eye visibility icon centered at (cx, cy)."""
     col = color_on if active else color_off
-    top_arc = ((cx - 5.5, cy), (cx - 2.5, cy + 3.2), (cx + 2.5, cy + 3.2), (cx + 5.5, cy))
-    bot_arc = ((cx - 5.5, cy), (cx - 2.5, cy - 3.2), (cx + 2.5, cy - 3.2), (cx + 5.5, cy))
-    draw_polyline(top_arc, col, width=1.2)
-    draw_polyline(bot_arc, col, width=1.2)
+    top_arc = ((cx - 7.0, cy), (cx - 3.2, cy + 4.0), (cx + 3.2, cy + 4.0), (cx + 7.0, cy))
+    bot_arc = ((cx - 7.0, cy), (cx - 3.2, cy - 4.0), (cx + 3.2, cy - 4.0), (cx + 7.0, cy))
+    draw_polyline(top_arc, col, width=1.4)
+    draw_polyline(bot_arc, col, width=1.4)
     if active:
-        draw_circle_filled(cx, cy, 1.8, col, segments=8)
+        draw_circle_filled(cx, cy, 2.3, col, segments=10)
 
 
 def draw_icon_stopwatch(cx: float, cy: float, active: bool) -> None:
     """Draw an AE-style stopwatch icon centered at (cx, cy)."""
-    col = (0.290, 0.639, 1.0, 1.0) if active else (0.50, 0.50, 0.50, 1.0)
+    col = (0.290, 0.639, 1.0, 1.0) if active else (0.55, 0.55, 0.55, 1.0)
     pts = []
-    for i in range(13):
-        ang = (2.0 * math.pi * i) / 12
-        pts.append((cx + math.cos(ang) * 4.5, cy + math.sin(ang) * 4.5))
-    draw_polyline(pts, col, width=1.1)
-    draw_line(cx, cy + 4.5, cx, cy + 6.5, col, width=1.5)
-    draw_line(cx, cy, cx + 2.5, cy + 2.0, col, width=1.1)
+    for i in range(15):
+        ang = (2.0 * math.pi * i) / 14
+        pts.append((cx + math.cos(ang) * 5.8, cy - 0.5 + math.sin(ang) * 5.8))
+    draw_polyline(pts, col, width=1.35)
+    draw_line(cx - 1.8, cy + 7.2, cx + 1.8, cy + 7.2, col, width=1.6)
+    draw_line(cx, cy + 5.3, cx, cy + 7.2, col, width=1.6)
+    draw_line(cx, cy - 0.5, cx + 3.2, cy + 2.2, col, width=1.3)
 
 
 def draw_icon_graph(cx: float, cy: float, active: bool) -> None:
     """Draw an AE-style Graph Editor curve icon."""
-    col = (0.290, 0.639, 1.0, 1.0) if active else (0.72, 0.72, 0.72, 1.0)
+    col = (0.290, 0.639, 1.0, 1.0) if active else (0.76, 0.76, 0.76, 1.0)
     pts = (
-        (cx - 6.0, cy - 4.0),
-        (cx - 2.5, cy + 3.5),
-        (cx + 2.5, cy - 2.0),
-        (cx + 6.0, cy + 4.0),
+        (cx - 7.5, cy - 5.0),
+        (cx - 3.0, cy + 4.5),
+        (cx + 3.0, cy - 2.5),
+        (cx + 7.5, cy + 5.0),
     )
-    draw_polyline(pts, col, width=1.4)
-    draw_rect(cx - 7.0, cy - 5.0, 2.5, 2.5, col)
-    draw_rect(cx + 4.5, cy + 2.5, 2.5, 2.5, col)
+    draw_polyline(pts, col, width=1.6)
+    draw_rect(cx - 8.5, cy - 6.0, 3.0, 3.0, col)
+    draw_rect(cx + 5.5, cy + 3.5, 3.0, 3.0, col)
 
 
 def draw_icon_search(cx: float, cy: float, color: RGBA) -> None:
     """Draw a magnifying glass icon."""
     pts = []
-    for i in range(11):
-        ang = (2.0 * math.pi * i) / 10
-        pts.append((cx + math.cos(ang) * 3.8, cy + 1.0 + math.sin(ang) * 3.8))
-    draw_polyline(pts, color, width=1.2)
-    draw_line(cx + 2.7, cy - 1.7, cx + 5.8, cy - 4.8, color, width=1.4)
+    for i in range(13):
+        ang = (2.0 * math.pi * i) / 12
+        pts.append((cx + math.cos(ang) * 4.6, cy + 1.2 + math.sin(ang) * 4.6))
+    draw_polyline(pts, color, width=1.4)
+    draw_line(cx + 3.2, cy - 2.0, cx + 7.0, cy - 5.8, color, width=1.6)
 
 
 def draw_text(
