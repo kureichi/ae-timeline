@@ -411,3 +411,37 @@ def set_key_handle(
     else:
         kp.handle_left = (x, value)
     fc.update()
+
+
+def toggle_handle_break(scene, channel: GraphChannel, point_index: int) -> bool:
+    """Alt+click on a handle: toggle between independent (broken, FREE) and straight (ALIGNED).
+
+    Returns True when the handles are independent afterwards.
+    """
+    obj = scene.objects.get(channel.layer)
+    fc = find_fcurve(obj, channel.data_path, channel.index) if obj is not None else None
+    if fc is None or point_index >= len(fc.keyframe_points):
+        return False
+    kp = fc.keyframe_points[point_index]
+    broken = "FREE" in (kp.handle_left_type, kp.handle_right_type)
+    new_type = "ALIGNED" if broken else "FREE"
+    kp.interpolation = "BEZIER"
+    kp.handle_left_type = new_type
+    kp.handle_right_type = new_type
+    fc.update()
+    return not broken
+
+
+def constrain_handle_axis(
+    key_xy: tuple[float, float],
+    mouse_xy: tuple[float, float],
+) -> tuple[float, float]:
+    """Shift+drag: snap the handle onto the horizontal or vertical axis through its key.
+
+    The axis the pointer is closer to wins (horizontal when |dy| <= |dx|).
+    """
+    kx, ky = key_xy
+    mx, my = mouse_xy
+    if abs(my - ky) <= abs(mx - kx):
+        return mx, ky
+    return kx, my

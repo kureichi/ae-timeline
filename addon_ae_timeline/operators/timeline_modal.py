@@ -12,6 +12,7 @@ from ..core.graph_model import (
     box_anchor,
     build_drag_snapshot,
     collect_graph_channels,
+    constrain_handle_axis,
     finalize_graph_transform,
     handle_scales_time,
     handle_scales_value,
@@ -25,6 +26,7 @@ from ..core.graph_model import (
     selected_screen_points,
     set_key_handle,
     shown_properties,
+    toggle_handle_break,
 )
 from ..core.keyframe_model import (
     PROP_SPECS,
@@ -231,7 +233,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
 
         if state.graph_drag:
             if event.type == "MOUSEMOVE":
-                self._graph_drag_move(context, layout, settings, mx, my)
+                self._graph_drag_move(context, layout, settings, mx, my, shift=event.shift)
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
             if event.type == "LEFTMOUSE" and event.value == "RELEASE":
@@ -512,6 +514,10 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         hit = hit_handle(g.channels, mx, my, g.to_x, g.to_y)
         if hit is not None:
             ch, key, side = hit
+            if event.alt:
+                # Alt: break / straighten the handles, then keep dragging with the new mode
+                toggle_handle_break(context.scene, ch, key.point_index)
+                context.scene.frame_set(context.scene.frame_current)
             state.graph_handle_info = (ch, key.point_index, side)
             self._begin_graph_drag(context, "HANDLE", g, mx, my)
             return
@@ -544,7 +550,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
 
         self._start_box_select("TRACK_BODY", mx, my)
 
-    def _graph_drag_move(self, context, layout, settings, mx: float, my: float) -> None:
+    def _graph_drag_move(self, context, layout, settings, mx: float, my: float, shift: bool = False) -> None:
         state = get_runtime_state()
         scene = context.scene
         tb = layout.track_body
@@ -559,8 +565,16 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
 
         if state.graph_drag == "HANDLE":
             ch, point_index, side = state.graph_handle_info
-            frame_x = x_to_frame(mx, tb.x, settings.scroll_x, ppf)
-            set_key_handle(scene, ch, point_index, side, frame_x, view.from_y(my, plot_y, plot_h))
+            hx, hy = mx, my
+            key = next((k for k in ch.keys if k.point_index == point_index), None)
+            if shift and key is not None:
+                key_xy = (
+                    frame_to_x(key.frame, tb.x, settings.scroll_x, ppf),
+                    view.to_y(key.value, plot_y, plot_h),
+                )
+                hx, hy = constrain_handle_axis(key_xy, (mx, my))
+            frame_x = x_to_frame(hx, tb.x, settings.scroll_x, ppf)
+            set_key_handle(scene, ch, point_index, side, frame_x, view.from_y(hy, plot_y, plot_h))
         elif state.graph_drag == "MOVE":
             dx = int(round((mx - sx0) / ppf))
             dy = (my - sy0) * view.span / max(1.0, plot_h)
