@@ -252,7 +252,11 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 state.box_end_y = my
                 if abs(mx - state.box_start_x) < 4.0 and abs(my - state.box_start_y) < 4.0:
                     if not event.shift:
-                        self._deselect_all(context)
+                        if settings.show_graph_editor and state.box_zone == "TRACK_BODY":
+                            # Graph editor: only drop the keyframe selection, keep the shown properties
+                            state.selected_keyframes.clear()
+                        else:
+                            self._deselect_all(context)
                 else:
                     self._apply_box_selection(context, layout, settings, additive=event.shift)
                 state.is_box_selecting = False
