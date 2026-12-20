@@ -4,7 +4,15 @@ from __future__ import annotations
 
 import bpy
 
-from ..core.layer_model import collect_scene_layers
+from ..core.keyframe_model import (
+    clear_property_keyframes,
+    delete_property_keyframe,
+    get_all_layer_keyframes,
+    get_property_keyframes,
+    insert_property_keyframe,
+    move_property_keyframe,
+)
+from ..core.layer_model import TRANSFORM_PROPERTIES, collect_scene_layers
 from ..core.state import get_runtime_state
 from ..core.time_math import clamp, frame_to_x, x_to_frame
 from ..properties.timeline_props import ensure_object_ae_range, sync_scene_layer_visibility
@@ -13,6 +21,14 @@ from ..ui.renderer import draw_timeline_callback
 from ..ui.theme import AETheme
 
 _ADDON_KEYMAPS: list[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem]] = []
+
+_AE_PROP_SHORTCUTS: dict[str, str] = {
+    "P": "Position",
+    "S": "Scale",
+    "R": "Rotation",
+    "A": "Anchor Point",
+    "T": "Opacity",
+}
 
 
 def ensure_draw_handler() -> None:
@@ -105,6 +121,30 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 state.is_scrubbing = False
                 return {"RUNNING_MODAL"}
 
+        if state.is_dragging_keyframes:
+            if event.type == "MOUSEMOVE":
+                delta_frames = int(round((mx - state.drag_start_x) / max(0.001, settings.pixels_per_frame)))
+                step = delta_frames - state.drag_kf_last_delta
+                if step != 0:
+                    updated: set[tuple[str, str, int]] = set()
+                    for lname, pname, kf_frame in sorted(state.selected_keyframes):
+                        obj = scene.objects.get(lname)
+                        new_frame = max(0, kf_frame + step)
+                        if obj is not None and new_frame != kf_frame:
+                            move_property_keyframe(obj, pname, kf_frame, new_frame)
+                            updated.add((lname, pname, new_frame))
+                        else:
+                            updated.add((lname, pname, kf_frame))
+                    state.selected_keyframes = updated
+                    state.drag_kf_last_delta = delta_frames
+                    scene.frame_set(scene.frame_current)
+                    _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+            if event.type == "LEFTMOUSE" and event.value == "RELEASE":
+                state.is_dragging_keyframes = False
+                state.drag_kf_last_delta = 0
+                return {"RUNNING_MODAL"}
+
         if state.drag_bar_layer is not None:
             if event.type == "MOUSEMOVE":
                 obj = scene.objects.get(state.drag_bar_layer)
@@ -174,14 +214,31 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             prev_zone = state.hovered_zone
             prev_layer = state.hovered_layer_name
             state.hovered_zone = zone
-            state.hovered_layer_name = (
-                self._layer_at_y(context, layout.layer_body.top, my, settings.scroll_y)
-                if zone in {"LAYER_BODY", "TRACK_BODY"}
-                else None
-            )
+            if zone in {"LAYER_BODY", "TRACK_BODY"}:
+                hovered_layer, _ = self._row_at_y(context, layout.layer_body.top, my, settings.scroll_y)
+                state.hovered_layer_name = hovered_layer
+            else:
+                state.hovered_layer_name = None
             if state.hovered_zone != prev_zone or state.hovered_layer_name != prev_layer:
                 _tag_redraw_view3d(context)
             return {"RUNNING_MODAL"}
+
+        # AE Keyboard Shortcuts while cursor is inside the AE Timeline panel
+        if event.value == "PRESS" and not event.ctrl and not event.alt:
+            if event.type in _AE_PROP_SHORTCUTS:
+                self._apply_property_shortcut(_AE_PROP_SHORTCUTS[event.type], additive=event.shift)
+                _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+
+            if event.type == "U":
+                self._reveal_animated_properties(context)
+                _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+
+            if event.type in {"DEL", "BACK_SPACE"} and state.selected_keyframes:
+                self._delete_selected_keyframes(context)
+                _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
 
         # AE Navigation: Alt + Scroll -> Zoom In/Out; Shift + Scroll -> Horizontal Scroll; Plain Scroll -> Vertical Scroll
         if event.type in {"WHEELUPMOUSE", "WHEELDOWNMOUSE"}:
@@ -256,22 +313,87 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
 
         return {"PASS_THROUGH"}
 
-    def _layer_at_y(self, context: bpy.types.Context, body_top_y: float, my: float, scroll_y: float) -> str | None:
+    def _row_at_y(
+        self,
+        context: bpy.types.Context,
+        body_top_y: float,
+        my: float,
+        scroll_y: float,
+    ) -> tuple[str | None, str | None]:
+        """Return (layer_name, prop_name_or_None) at screen Y."""
         state = get_runtime_state()
-        layers = collect_scene_layers(context, state.expanded_layers)
+        layers = collect_scene_layers(context, state.expanded_layers, state.selected_layers, state.visible_props)
         cursor_y = body_top_y + scroll_y
         for layer in layers:
             row_y = cursor_y - AETheme.ROW_HEIGHT
             cursor_y = row_y
             if row_y <= my <= row_y + AETheme.ROW_HEIGHT:
-                return layer.name
+                return layer.name, None
             if layer.expanded:
-                cursor_y -= len(layer.properties) * AETheme.SUB_ROW_HEIGHT
-        return None
+                for prop_name in layer.properties:
+                    sub_y = cursor_y - AETheme.SUB_ROW_HEIGHT
+                    cursor_y = sub_y
+                    if sub_y <= my <= sub_y + AETheme.SUB_ROW_HEIGHT:
+                        return layer.name, prop_name
+        return None, None
+
+    def _apply_property_shortcut(self, prop_name: str, additive: bool = False) -> None:
+        """AE-style P/S/R/A/T shortcut to solo/toggle transform properties on selected layers."""
+        state = get_runtime_state()
+        if not state.selected_layers:
+            return
+        for lname in state.selected_layers:
+            current = state.visible_props.get(lname, TRANSFORM_PROPERTIES)
+            if additive:
+                if lname not in state.expanded_layers:
+                    state.expanded_layers.add(lname)
+                    state.visible_props[lname] = (prop_name,)
+                elif prop_name in current:
+                    remaining = tuple(p for p in current if p != prop_name)
+                    if remaining:
+                        state.visible_props[lname] = remaining
+                    else:
+                        state.expanded_layers.discard(lname)
+                else:
+                    ordered = tuple(p for p in TRANSFORM_PROPERTIES if p in current or p == prop_name)
+                    state.visible_props[lname] = ordered
+            else:
+                if lname in state.expanded_layers and current == (prop_name,):
+                    state.expanded_layers.discard(lname)
+                else:
+                    state.expanded_layers.add(lname)
+                    state.visible_props[lname] = (prop_name,)
+
+    def _reveal_animated_properties(self, context: bpy.types.Context) -> None:
+        """AE-style 'U' shortcut to reveal only properties that have keyframes."""
+        state = get_runtime_state()
+        targets = state.selected_layers if state.selected_layers else {obj.name for obj in context.scene.objects}
+        for lname in targets:
+            obj = context.scene.objects.get(lname)
+            if obj is None:
+                continue
+            anim_map = get_all_layer_keyframes(obj)
+            anim_props = tuple(p for p in TRANSFORM_PROPERTIES if p in anim_map)
+            if anim_props:
+                state.expanded_layers.add(lname)
+                state.visible_props[lname] = anim_props
+            else:
+                state.expanded_layers.discard(lname)
+
+    def _delete_selected_keyframes(self, context: bpy.types.Context) -> None:
+        state = get_runtime_state()
+        scene = context.scene
+        for lname, pname, frame in list(state.selected_keyframes):
+            obj = scene.objects.get(lname)
+            if obj is not None:
+                delete_property_keyframe(obj, pname, frame)
+        state.selected_keyframes.clear()
+        scene.frame_set(scene.frame_current)
 
     def _deselect_all(self, context: bpy.types.Context) -> None:
         state = get_runtime_state()
         state.selected_layers.clear()
+        state.selected_keyframes.clear()
         bpy.ops.object.select_all(action="DESELECT")
         context.view_layer.objects.active = None
 
@@ -296,7 +418,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         event: bpy.types.Event,
     ) -> None:
         state = get_runtime_state()
-        layer_name = self._layer_at_y(context, layout.layer_body.top, my, scroll_y)
+        layer_name, prop_name = self._row_at_y(context, layout.layer_body.top, my, scroll_y)
         if layer_name is None:
             self._deselect_all(context)
             return
@@ -305,6 +427,46 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         if obj is None:
             return
 
+        # Expanded property sub-row interactions (< ◇ > navigator & Stopwatch)
+        if prop_name is not None:
+            current_frame = int(context.scene.frame_current)
+            kfs = get_property_keyframes(obj, prop_name)
+
+            # '<' previous keyframe
+            if 8.0 <= mx < 17.5:
+                prev_frames = [kf.frame for kf in kfs if kf.frame < current_frame]
+                if prev_frames:
+                    context.scene.frame_set(prev_frames[-1])
+                return
+
+            # '◇' add/remove keyframe at current frame
+            if 17.5 <= mx < 26.5:
+                if any(kf.frame == current_frame for kf in kfs):
+                    delete_property_keyframe(obj, prop_name, current_frame)
+                else:
+                    insert_property_keyframe(obj, prop_name, current_frame)
+                return
+
+            # '>' next keyframe
+            if 26.5 <= mx <= 36.0:
+                next_frames = [kf.frame for kf in kfs if kf.frame > current_frame]
+                if next_frames:
+                    context.scene.frame_set(next_frames[0])
+                return
+
+            # Stopwatch toggle (x: 54..70)
+            if 54.0 <= mx <= 70.0:
+                if kfs:
+                    clear_property_keyframes(obj, prop_name)
+                    state.selected_keyframes = {
+                        k for k in state.selected_keyframes if not (k[0] == layer_name and k[1] == prop_name)
+                    }
+                else:
+                    insert_property_keyframe(obj, prop_name, current_frame)
+                return
+            return
+
+        # Parent layer row interactions
         # Eye visibility toggle (x: 4..22)
         if 4.0 <= mx <= 22.0:
             ensure_object_ae_range(obj, context.scene)
@@ -317,6 +479,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 state.expanded_layers.remove(layer_name)
             else:
                 state.expanded_layers.add(layer_name)
+                state.visible_props[layer_name] = TRANSFORM_PROPERTIES
             return
 
         # Layer Name cell (matches AE: clicking the Layer Name selects the layer)
@@ -336,7 +499,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         event: bpy.types.Event,
     ) -> None:
         state = get_runtime_state()
-        layer_name = self._layer_at_y(context, layout.track_body.top, my, settings.scroll_y)
+        layer_name, prop_name = self._row_at_y(context, layout.track_body.top, my, settings.scroll_y)
         if layer_name is None:
             self._deselect_all(context)
             return
@@ -345,6 +508,33 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         if obj is None:
             return
 
+        # Sub-row keyframe click & drag
+        if prop_name is not None:
+            kfs = get_property_keyframes(obj, prop_name)
+            hit_kf = None
+            for kf in kfs:
+                kx = frame_to_x(kf.frame, layout.track_body.x, settings.scroll_x, settings.pixels_per_frame)
+                if abs(mx - kx) <= 7.0:
+                    hit_kf = (layer_name, prop_name, kf.frame)
+                    break
+
+            if hit_kf is not None:
+                if event.shift:
+                    if hit_kf in state.selected_keyframes:
+                        state.selected_keyframes.remove(hit_kf)
+                    else:
+                        state.selected_keyframes.add(hit_kf)
+                elif hit_kf not in state.selected_keyframes:
+                    state.selected_keyframes = {hit_kf}
+                state.is_dragging_keyframes = True
+                state.drag_start_x = mx
+                state.drag_kf_last_delta = 0
+            else:
+                if not event.shift:
+                    state.selected_keyframes.clear()
+            return
+
+        # Parent layer duration bar click & drag
         frame_in, frame_out = ensure_object_ae_range(obj, context.scene)
         bar_x1 = frame_to_x(frame_in, layout.track_body.x, settings.scroll_x, settings.pixels_per_frame)
         bar_x2 = frame_to_x(frame_out, layout.track_body.x, settings.scroll_x, settings.pixels_per_frame)
@@ -364,7 +554,6 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             else:
                 state.drag_bar_mode = "MOVE"
         else:
-            # Clicking empty track area outside duration bar deselects
             self._deselect_all(context)
 
     def _cleanup(self, context: bpy.types.Context) -> None:
