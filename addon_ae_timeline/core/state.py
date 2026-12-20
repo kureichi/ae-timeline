@@ -26,6 +26,26 @@ class TimelineRuntimeState:
     box_end_x: float = 0.0
     box_end_y: float = 0.0
 
+    # Property value scrubbing / text editing: (layer, property, component)
+    is_dragging_value: bool = False
+    value_target: tuple[str, str, int] | None = None
+    value_start_x: float = 0.0
+    value_start: float = 0.0
+    value_moved: bool = False
+    editing_value: tuple[str, str, int] | None = None
+    edit_text: str = ""
+    hovered_value: tuple[str, str, int] | None = None
+
+    # Graph Editor drag: "", "MOVE", "SCALE" or "HANDLE"
+    graph_drag: str = ""
+    graph_entries: list = field(default_factory=list)
+    graph_view_lock: tuple[float, float] | None = None  # frozen (vmin, vmax) while dragging
+    graph_handle_info: tuple | None = None               # (channel, point_index, side)
+    graph_box_handle: str = ""
+    graph_anchor: tuple[float, float] = (0.0, 0.0)       # screen anchor for scaling
+    graph_start: tuple[float, float] = (0.0, 0.0)        # mouse position at drag start
+    graph_moved: bool = False
+
     # Layer duration bar drag state ("MOVE", "TRIM_IN", "TRIM_OUT", or None)
     drag_bar_layer: str | None = None
     drag_bar_mode: str | None = None
@@ -67,6 +87,17 @@ class TimelineRuntimeState:
         self.is_dragging_keyframes = False
         self.is_box_selecting = False
         self.box_zone = ""
+        self.is_dragging_value = False
+        self.value_target = None
+        self.editing_value = None
+        self.edit_text = ""
+        self.hovered_value = None
+        self.graph_drag = ""
+        self.graph_entries = []
+        self.graph_view_lock = None
+        self.graph_handle_info = None
+        self.graph_box_handle = ""
+        self.graph_moved = False
         self.drag_kf_last_delta = 0
         self.drag_bar_layer = None
         self.drag_bar_mode = None

@@ -49,6 +49,21 @@ class AETheme:
     PLAYHEAD_FRAME_BOX: RGBA = (1.000, 1.000, 1.000, 0.12)  # one-frame-wide box right of the CTI line
     PLAYHEAD_BOX_MIN_PPF: float = 12.0  # box only shows when zoomed in at least this many px/frame
 
+    # Graph Editor
+    BG_GRAPH: RGBA = (0.176, 0.176, 0.176, 1.0)
+    BG_GRAPH_OUTSIDE: RGBA = (0.118, 0.118, 0.118, 1.0)   # beyond the work area
+    GRAPH_GRID: RGBA = (0.255, 0.255, 0.255, 1.0)
+    GRAPH_AXIS_TEXT: RGBA = (0.600, 0.600, 0.600, 0.85)
+    GRAPH_CURVE_X: RGBA = (0.860, 0.100, 0.100, 1.0)      # X / single-dimension (red)
+    GRAPH_CURVE_Y: RGBA = (0.420, 0.800, 0.200, 1.0)      # Y (green)
+    GRAPH_CURVE_Z: RGBA = (0.260, 0.520, 0.930, 1.0)      # Z (blue)
+    GRAPH_HANDLE: RGBA = (0.930, 0.780, 0.150, 1.0)       # bezier handles / selected keys (yellow)
+    GRAPH_KEY_FILL: RGBA = (0.120, 0.120, 0.120, 1.0)
+    GRAPH_KEY_BORDER: RGBA = (0.900, 0.900, 0.900, 1.0)
+    GRAPH_BOX_FILL: RGBA = (0.620, 0.620, 0.620, 0.34)
+    GRAPH_BOX_BORDER: RGBA = (0.780, 0.780, 0.780, 0.95)
+    GRAPH_BOX_HANDLE: RGBA = (0.980, 0.980, 0.980, 1.0)
+
     # Text
     TEXT_PRIMARY: RGBA = (0.830, 0.830, 0.830, 1.0)
     TEXT_SECONDARY: RGBA = (0.580, 0.580, 0.580, 1.0)
@@ -70,6 +85,7 @@ class AETheme:
     ROW_HEIGHT: float = 22.0
     SUB_ROW_HEIGHT: float = 20.0
     SPLITTER_WIDTH: float = 4.0
+    VALUE_COL_WIDTH: float = 135.0         # distance from sidebar right edge where blue values start
     PARENT_COL_WIDTH: float = 92.0         # "Parent & Link" column width (shown when left panel > 280px)
     COLUMN_DIVIDER_HIT_WIDTH: float = 8.0  # grab zone of the small divider between Layer Name and Parent
     RESIZE_GRIP_HEIGHT: float = 5.0
