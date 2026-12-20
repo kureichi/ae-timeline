@@ -242,13 +242,13 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 return {"RUNNING_MODAL"}
 
             if zone == "LAYER_BODY":
-                self._handle_layer_click(context, layout, mx, my, settings.scroll_y)
+                self._handle_layer_click(context, layout, mx, my, settings.scroll_y, event)
                 sync_scene_layer_visibility(scene)
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
             if zone == "TRACK_BODY":
-                self._handle_track_click(context, layout, mx, my, settings)
+                self._handle_track_click(context, layout, mx, my, settings, event)
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
@@ -269,10 +269,36 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 cursor_y -= len(layer.properties) * AETheme.SUB_ROW_HEIGHT
         return None
 
-    def _handle_layer_click(self, context: bpy.types.Context, layout, mx: float, my: float, scroll_y: float) -> None:
+    def _deselect_all(self, context: bpy.types.Context) -> None:
+        state = get_runtime_state()
+        state.selected_layers.clear()
+        bpy.ops.object.select_all(action="DESELECT")
+        context.view_layer.objects.active = None
+
+    def _select_layer_object(self, context: bpy.types.Context, obj: bpy.types.Object, additive: bool = False) -> None:
+        state = get_runtime_state()
+        if not additive:
+            state.selected_layers.clear()
+            bpy.ops.object.select_all(action="DESELECT")
+
+        state.selected_layers.add(obj.name)
+        if not obj.hide_viewport:
+            obj.select_set(True)
+            context.view_layer.objects.active = obj
+
+    def _handle_layer_click(
+        self,
+        context: bpy.types.Context,
+        layout,
+        mx: float,
+        my: float,
+        scroll_y: float,
+        event: bpy.types.Event,
+    ) -> None:
         state = get_runtime_state()
         layer_name = self._layer_at_y(context, layout.layer_body.top, my, scroll_y)
         if layer_name is None:
+            self._deselect_all(context)
             return
 
         obj = context.scene.objects.get(layer_name)
@@ -293,25 +319,31 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 state.expanded_layers.add(layer_name)
             return
 
-        # Select & activate object
-        bpy.ops.object.select_all(action="DESELECT")
-        obj.select_set(True)
-        context.view_layer.objects.active = obj
+        # Layer Name cell (matches AE: clicking the Layer Name selects the layer)
+        lb = layout.layer_body
+        name_cell_x = lb.x + 63.0
+        name_cell_right = (lb.right - 98.0) if lb.w > 280.0 else (lb.right - 6.0)
+        if name_cell_x <= mx <= name_cell_right:
+            self._select_layer_object(context, obj, additive=event.shift)
 
-    def _handle_track_click(self, context: bpy.types.Context, layout, mx: float, my: float, settings) -> None:
+    def _handle_track_click(
+        self,
+        context: bpy.types.Context,
+        layout,
+        mx: float,
+        my: float,
+        settings,
+        event: bpy.types.Event,
+    ) -> None:
         state = get_runtime_state()
         layer_name = self._layer_at_y(context, layout.track_body.top, my, settings.scroll_y)
         if layer_name is None:
+            self._deselect_all(context)
             return
 
         obj = context.scene.objects.get(layer_name)
         if obj is None:
             return
-
-        # Select & activate layer immediately when clicked in timeline track
-        bpy.ops.object.select_all(action="DESELECT")
-        obj.select_set(True)
-        context.view_layer.objects.active = obj
 
         frame_in, frame_out = ensure_object_ae_range(obj, context.scene)
         bar_x1 = frame_to_x(frame_in, layout.track_body.x, settings.scroll_x, settings.pixels_per_frame)
@@ -319,6 +351,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         bar_x2 = max(bar_x1 + 6.0, bar_x2)
 
         if bar_x1 - 4.0 <= mx <= bar_x2 + 4.0:
+            self._select_layer_object(context, obj, additive=event.shift)
             state.drag_bar_layer = layer_name
             state.drag_start_x = mx
             state.drag_initial_frame_in = frame_in
@@ -330,6 +363,9 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 state.drag_bar_mode = "TRIM_OUT"
             else:
                 state.drag_bar_mode = "MOVE"
+        else:
+            # Clicking empty track area outside duration bar deselects
+            self._deselect_all(context)
 
     def _cleanup(self, context: bpy.types.Context) -> None:
         state = get_runtime_state()
