@@ -28,6 +28,9 @@ from ..core.time_math import (
     visible_frame_range,
 )
 from .gpu_primitives import (
+    draw_aa_circle,
+    draw_aa_line,
+    draw_aa_polyline,
     draw_ae_keyframe,
     draw_circle_filled,
     draw_diamond,
@@ -511,7 +514,7 @@ def _draw_graph_editor(context: bpy.types.Context, layout: TimelineLayout, setti
     for ch in channels:
         col = _curve_color(ch, ch.selected)
         if len(ch.samples) >= 2:
-            draw_polyline([(to_x(f), to_y(v)) for f, v in ch.samples], col, width=2.6 if ch.selected else 1.6)
+            draw_aa_polyline([(to_x(f), to_y(v)) for f, v in ch.samples], col, width=2.6 if ch.selected else 1.7)
         first_key = min(ch.keys, key=lambda k: k.frame)
         last_key = max(ch.keys, key=lambda k: k.frame)
         _dashed_h(tb.x, to_x(first_key.frame), to_y(first_key.value), col)
@@ -526,8 +529,8 @@ def _draw_graph_editor(context: bpy.types.Context, layout: TimelineLayout, setti
                     if not shown:
                         continue
                     px, py = to_x(hx), to_y(hy)
-                    draw_line(kx, ky, px, py, AETheme.GRAPH_HANDLE, width=1.4)
-                    draw_circle_filled(px, py, 2.6, AETheme.GRAPH_HANDLE)
+                    draw_aa_line(kx, ky, px, py, AETheme.GRAPH_HANDLE, width=1.4)
+                    draw_aa_circle(px, py, 2.8, AETheme.GRAPH_HANDLE)
     for ch in channels:
         for key in ch.keys:
             kx, ky = to_x(key.frame), to_y(key.value)
@@ -549,7 +552,7 @@ def _draw_graph_editor(context: bpy.types.Context, layout: TimelineLayout, setti
             draw_rect(hx - 3.0, hy - 3.0, 6.0, 6.0, AETheme.GRAPH_BOX_HANDLE)
         cx, cy = (x1 + x2) * 0.5, (y1 + y2) * 0.5
         ring = [(cx + math.cos(a * math.pi / 6.0) * 4.5, cy + math.sin(a * math.pi / 6.0) * 4.5) for a in range(13)]
-        draw_polyline(ring, AETheme.GRAPH_BOX_HANDLE, width=1.2)
+        draw_aa_polyline(ring, AETheme.GRAPH_BOX_HANDLE, width=1.2)
         draw_segments(
             ((cx - 7.0, cy), (cx - 2.5, cy), (cx + 2.5, cy), (cx + 7.0, cy),
              (cx, cy - 7.0), (cx, cy - 2.5), (cx, cy + 2.5), (cx, cy + 7.0)),

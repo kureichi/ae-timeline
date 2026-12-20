@@ -8,6 +8,7 @@ import blf
 import gpu
 from gpu_extras.batch import batch_for_shader
 
+from .aa_geometry import build_circle_mesh, build_polyline_mesh
 from .theme import RGBA
 
 _SHADER_2D = None
@@ -88,6 +89,30 @@ def draw_line(x1: float, y1: float, x2: float, y2: float, color: RGBA, width: fl
     shader.bind()
     shader.uniform_float("color", color)
     batch.draw(shader)
+
+
+def _draw_smooth_mesh(verts, cols, indices) -> None:
+    if not verts:
+        return
+    shader = get_smooth_shader()
+    batch = batch_for_shader(shader, "TRIS", {"pos": verts, "color": cols}, indices=indices)
+    shader.bind()
+    batch.draw(shader)
+
+
+def draw_aa_polyline(points, color: RGBA, width: float = 1.5) -> None:
+    """Anti-aliased polyline (smooth, non-jagged edges); needs alpha blending enabled."""
+    _draw_smooth_mesh(*build_polyline_mesh(points, color, width))
+
+
+def draw_aa_line(x1: float, y1: float, x2: float, y2: float, color: RGBA, width: float = 1.5) -> None:
+    """Anti-aliased single line segment."""
+    draw_aa_polyline(((x1, y1), (x2, y2)), color, width)
+
+
+def draw_aa_circle(cx: float, cy: float, radius: float, color: RGBA) -> None:
+    """Anti-aliased filled circle."""
+    _draw_smooth_mesh(*build_circle_mesh(cx, cy, radius, color))
 
 
 def draw_segments(verts, color: RGBA, width: float = 1.0) -> None:
