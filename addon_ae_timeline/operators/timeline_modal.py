@@ -28,6 +28,7 @@ from ..core.graph_model import (
 )
 from ..core.keyframe_model import (
     PROP_SPECS,
+    SEPARATED_POSITION,
     clear_property_keyframes,
     delete_property_keyframe,
     format_value_components,
@@ -383,6 +384,13 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
+        # Right click on a Position row: context menu with "Separate Dimensions"
+        if event.type == "RIGHTMOUSE" and event.value == "PRESS" and zone == "LAYER_BODY":
+            menu_layer, menu_prop = self._row_at_y(context, layout.layer_body.top, my, settings.scroll_y)
+            if menu_layer is not None and menu_prop in {"Position", *SEPARATED_POSITION}:
+                self._open_position_menu(context, menu_layer)
+                return {"RUNNING_MODAL"}
+
         # AE Navigation: Alt + Scroll -> Zoom In/Out; Shift + Scroll -> Horizontal Scroll; Plain Scroll -> Vertical Scroll
         if event.type in {"WHEELUPMOUSE", "WHEELDOWNMOUSE"}:
             direction = 1.0 if event.type == "WHEELUPMOUSE" else -1.0
@@ -604,6 +612,22 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         if handle in {"T", "B"}:
             return "MOVE_Y"
         return "SCROLL_XY"
+
+    def _open_position_menu(self, context: bpy.types.Context, layer_name: str) -> None:
+        obj = context.scene.objects.get(layer_name)
+        if obj is None:
+            return
+        separated = bool(obj.ae_timeline.separate_position)
+
+        def draw(menu, _context) -> None:
+            op = menu.layout.operator(
+                "ae_timeline.toggle_separate_dimensions",
+                text="Separate Dimensions",
+                icon="CHECKBOX_HLT" if separated else "CHECKBOX_DEHLT",
+            )
+            op.layer_name = layer_name
+
+        context.window_manager.popup_menu(draw, title="Position")
 
     def _undo_push(self, message: str) -> None:
         try:
@@ -1080,6 +1104,35 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         _tag_redraw_view3d(context)
 
 
+class AE_TIMELINE_OT_toggle_separate_dimensions(bpy.types.Operator):
+    """Split Position into independent X / Y / Z Position properties (After Effects)."""
+
+    bl_idname = "ae_timeline.toggle_separate_dimensions"
+    bl_label = "Separate Dimensions"
+    bl_options = {"UNDO", "INTERNAL"}
+
+    layer_name: bpy.props.StringProperty(name="Layer", default="")
+
+    def execute(self, context: bpy.types.Context):
+        obj = context.scene.objects.get(self.layer_name)
+        if obj is None:
+            return {"CANCELLED"}
+
+        obj.ae_timeline.separate_position = not obj.ae_timeline.separate_position
+
+        # Selections that point at the old Position rows no longer exist
+        state = get_runtime_state()
+        position_rows = {"Position", *SEPARATED_POSITION}
+        state.selected_props = {
+            k for k in state.selected_props if not (k[0] == obj.name and k[1] in position_rows)
+        }
+        state.selected_keyframes = {
+            k for k in state.selected_keyframes if not (k[0] == obj.name and k[1] in position_rows)
+        }
+        _tag_redraw_view3d(context)
+        return {"FINISHED"}
+
+
 class AE_TIMELINE_OT_toggle(bpy.types.Operator):
     """Toggle the After Effects-style timeline overlay in the 3D Viewport."""
 
@@ -1111,6 +1164,7 @@ class AE_TIMELINE_OT_toggle(bpy.types.Operator):
 CLASSES = (
     AE_TIMELINE_OT_canvas_modal,
     AE_TIMELINE_OT_toggle,
+    AE_TIMELINE_OT_toggle_separate_dimensions,
 )
 
 
