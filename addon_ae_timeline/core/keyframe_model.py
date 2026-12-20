@@ -273,3 +273,15 @@ def set_easy_ease(obj: "bpy.types.Object", prop_name: str, frame: int) -> bool:
             fcurve.update()
             changed_any = True
     return changed_any
+
+
+def shift_object_keyframes(obj: "bpy.types.Object", step: int) -> None:
+    """Move every keyframe (and its handles) of the layer by ``step`` frames."""
+    if step == 0:
+        return
+    for fcurve in object_fcurves(obj):
+        for kp in fcurve.keyframe_points:
+            kp.co.x += step
+            kp.handle_left.x += step
+            kp.handle_right.x += step
+        fcurve.update()

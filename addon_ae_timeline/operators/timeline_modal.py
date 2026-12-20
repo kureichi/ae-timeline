@@ -42,6 +42,7 @@ from ..core.keyframe_model import (
     move_property_keyframe,
     set_easy_ease,
     set_property_value,
+    shift_object_keyframes,
 )
 from ..core.layer_model import TRANSFORM_PROPERTIES, collect_scene_layers
 from ..core.state import get_runtime_state
@@ -276,6 +277,16 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                     if state.drag_bar_mode == "MOVE":
                         ae.frame_in = state.drag_initial_frame_in + delta_frames
                         ae.frame_out = state.drag_initial_frame_out + delta_frames
+                        # The layer's keyframes travel with the bar
+                        step = delta_frames - state.drag_bar_last_delta
+                        if step != 0:
+                            shift_object_keyframes(obj, step)
+                            state.selected_keyframes = {
+                                (ln, pn, fr + step if ln == obj.name else fr)
+                                for ln, pn, fr in state.selected_keyframes
+                            }
+                            state.drag_bar_last_delta = delta_frames
+                            scene.frame_set(scene.frame_current)
                     elif state.drag_bar_mode == "TRIM_IN":
                         ae.frame_in = min(state.drag_initial_frame_out, state.drag_initial_frame_in + delta_frames)
                     elif state.drag_bar_mode == "TRIM_OUT":
@@ -284,8 +295,11 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
             if event.type == "LEFTMOUSE" and event.value == "RELEASE":
+                if state.drag_bar_last_delta != 0:
+                    self._undo_push("AE Timeline: Move Layer")
                 state.drag_bar_layer = None
                 state.drag_bar_mode = None
+                state.drag_bar_last_delta = 0
                 return {"RUNNING_MODAL"}
 
         if state.is_panning:
@@ -1129,6 +1143,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             state.drag_initial_frame_in = frame_in
             state.drag_initial_frame_out = frame_out
             state.drag_bar_mode = bar_mode
+            state.drag_bar_last_delta = 0
         else:
             self._start_box_select("TRACK_BODY", mx, my)
 
