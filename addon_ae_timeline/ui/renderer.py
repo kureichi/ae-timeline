@@ -79,17 +79,33 @@ def _draw_top_left_bar(context: bpy.types.Context, layout: TimelineLayout, setti
 
 def _draw_layer_header(layout: TimelineLayout) -> None:
     lh = layout.layer_header
+    state = get_runtime_state()
     draw_rect(lh.x, lh.y, lh.w, lh.h, AETheme.BG_RULER)
     draw_line(lh.x, lh.y, lh.right, lh.y, AETheme.BORDER_DARK)
 
     _set_scissor(lh)
     y_text = lh.y + 6.0
     draw_icon_eye(lh.x + 13.0, lh.y + lh.h * 0.5, True, AETheme.TEXT_SECONDARY, AETheme.TEXT_MUTED)
-    draw_text("#", lh.x + 38.0, y_text, size=10, color=AETheme.TEXT_SECONDARY)
+    draw_text("#", lh.x + 50.0, y_text, size=10, color=AETheme.TEXT_SECONDARY)
     draw_text("Layer Name", lh.x + 68.0, y_text, size=10, color=AETheme.TEXT_SECONDARY)
     if lh.w > 280.0:
-        draw_text("Parent & Link", lh.right - 92.0, y_text, size=10, color=AETheme.TEXT_SECONDARY)
+        draw_text("Parent & Link", lh.right - AETheme.PARENT_COL_WIDTH, y_text, size=10, color=AETheme.TEXT_SECONDARY)
     gpu.state.scissor_test_set(False)
+
+    # Small black lines at every column boundary (AE style): after the switches
+    # block and before "Layer Name". Only the Name/Parent divider below is draggable.
+    for gx in (lh.x + 35.0, lh.x + 63.0):
+        draw_line(gx, lh.y + 3.0, gx, lh.top - 3.0, AETheme.COLUMN_GRIP, width=2.0)
+
+    # Draggable black resize line between "Layer Name" and "Parent & Link"
+    cd = layout.column_divider
+    if cd.w > 0.0:
+        active = state.hovered_zone == "COLUMN_DIVIDER" or (
+            state.is_dragging_splitter and state.splitter_grip == "COLUMN_DIVIDER"
+        )
+        grip_col = AETheme.SPLITTER_HOVER if active else AETheme.COLUMN_GRIP
+        gx = cd.x + cd.w * 0.5
+        draw_line(gx, lh.y + 4.0, gx, lh.top - 4.0, grip_col, width=2.0)
 
 
 def _draw_work_area_and_ruler(context: bpy.types.Context, layout: TimelineLayout, settings) -> None:
@@ -180,6 +196,10 @@ def _draw_layers_and_tracks(
         draw_line(gx, tb.y, gx, tb.top, AETheme.GRID_VERTICAL)
     gpu.state.scissor_test_set(False)
 
+    # (layer, property) pairs that count as "selected" (property itself or any of its keyframes)
+    selected_prop_keys = set(state.selected_props)
+    selected_prop_keys.update((lname, pname) for lname, pname, _ in state.selected_keyframes)
+
     cursor_y = lb.top + scroll_y
     for row_idx, layer in enumerate(layers):
         row_y = cursor_y - AETheme.ROW_HEIGHT
@@ -228,9 +248,9 @@ def _draw_layers_and_tracks(
 
             # Parent & Link column
             if lb.w > 280.0:
-                draw_rect(lb.right - 92.0, row_y + 3.0, 84.0, AETheme.ROW_HEIGHT - 6.0, AETheme.BG_INPUT)
-                draw_rect_outline(lb.right - 92.0, row_y + 3.0, 84.0, AETheme.ROW_HEIGHT - 6.0, AETheme.BORDER_SUBTLE)
-                draw_text(layer.parent_name[:12], lb.right - 86.0, row_y + 6.0, size=10, color=AETheme.TEXT_SECONDARY)
+                draw_rect(lb.right - AETheme.PARENT_COL_WIDTH, row_y + 3.0, 84.0, AETheme.ROW_HEIGHT - 6.0, AETheme.BG_INPUT)
+                draw_rect_outline(lb.right - AETheme.PARENT_COL_WIDTH, row_y + 3.0, 84.0, AETheme.ROW_HEIGHT - 6.0, AETheme.BORDER_SUBTLE)
+                draw_text(layer.parent_name[:12], lb.right - AETheme.PARENT_COL_WIDTH + 6.0, row_y + 6.0, size=10, color=AETheme.TEXT_SECONDARY)
             gpu.state.scissor_test_set(False)
 
             # Right Track Row + Draggable AE Duration Bar (vertical gradient when selected)
@@ -266,9 +286,11 @@ def _draw_layers_and_tracks(
                 has_kfs = len(prop_kfs) > 0
                 on_kf = any(kf.frame == current_frame for kf in prop_kfs)
                 sub_cy = sub_y + AETheme.SUB_ROW_HEIGHT * 0.5
+                prop_selected = (layer.name, prop_name) in selected_prop_keys
+                sub_bg = AETheme.BG_ROW_SUB_SELECTED if prop_selected else AETheme.BG_ROW_SUB
 
                 _set_scissor(lb)
-                draw_rect(lb.x, sub_y, lb.w, AETheme.SUB_ROW_HEIGHT, AETheme.BG_ROW_SUB)
+                draw_rect(lb.x, sub_y, lb.w, AETheme.SUB_ROW_HEIGHT, sub_bg)
                 draw_line(lb.x, sub_y, lb.right, sub_y, AETheme.BORDER_DARK)
 
                 # < ◇ > Keyframe Navigator (enlarged)
@@ -280,7 +302,7 @@ def _draw_layers_and_tracks(
 
                 # Stopwatch icon (blue when animated) + Property Name + Blue Value
                 draw_icon_stopwatch(lb.x + 62.0, sub_cy, has_kfs)
-                draw_text(prop_name, lb.x + 74.0, sub_y + 5.0, size=10, color=AETheme.TEXT_PRIMARY if has_kfs else AETheme.TEXT_SECONDARY)
+                draw_text(prop_name, lb.x + 74.0, sub_y + 5.0, size=10, color=AETheme.TEXT_PRIMARY if (has_kfs or prop_selected) else AETheme.TEXT_SECONDARY)
 
                 if lb.w > 280.0:
                     val_str = _format_subprop_value(layer, prop_name)
@@ -288,7 +310,7 @@ def _draw_layers_and_tracks(
                 gpu.state.scissor_test_set(False)
 
                 _set_scissor(tb)
-                draw_rect(tb.x, sub_y, tb.w, AETheme.SUB_ROW_HEIGHT, AETheme.BG_ROW_SUB)
+                draw_rect(tb.x, sub_y, tb.w, AETheme.SUB_ROW_HEIGHT, sub_bg)
                 draw_line(tb.x, sub_y, tb.right, sub_y, AETheme.BORDER_DARK)
                 for kf in prop_kfs:
                     kx = frame_to_x(kf.frame, tb.x, scroll_x, ppf)
@@ -322,11 +344,20 @@ def _draw_playhead(context: bpy.types.Context, layout: TimelineLayout, settings)
     current_frame = context.scene.frame_current
     px = frame_to_x(current_frame, ruler.x, settings.scroll_x, settings.pixels_per_frame)
 
+    # One-frame-wide translucent white box on the right side of the CTI line (AE style)
+    frame_w = max(1.0, float(settings.pixels_per_frame))
+    box_top = ruler.y + 22.0
+    if px + frame_w >= ruler.x and px <= ruler.right:
+        _set_scissor(Rect(ruler.x, tb.y, ruler.w, box_top - tb.y))
+        gpu.state.blend_set("ALPHA")
+        draw_rect(px, tb.y, frame_w, box_top - tb.y, AETheme.PLAYHEAD_FRAME_BOX)
+        gpu.state.scissor_test_set(False)
+
     if px < ruler.x - 10.0 or px > ruler.right + 10.0:
         return
 
     # Vertical CTI line across track body and ruler
-    draw_line(px, tb.y, px, ruler.y + 22.0, AETheme.PLAYHEAD_LINE, width=1.5)
+    draw_line(px, tb.y, px, box_top, AETheme.PLAYHEAD_LINE, width=1.5)
 
     # AE-style pentagon / shield playhead cap
     top_y = ruler.y + 30.0
@@ -391,6 +422,7 @@ def draw_timeline_callback(context: bpy.types.Context) -> None:
             if (bx2 - bx1) >= 3.0 or (by2 - by1) >= 3.0:
                 clip_rect = layout.layer_body if state.box_zone == "LAYER_BODY" else layout.track_body
                 _set_scissor(clip_rect)
+                gpu.state.blend_set("ALPHA")
                 draw_rect(bx1, by1, bx2 - bx1, by2 - by1, (0.85, 0.85, 0.85, 0.14))
                 draw_rect_outline(bx1, by1, bx2 - bx1, by2 - by1, (0.85, 0.85, 0.85, 0.78))
                 gpu.state.scissor_test_set(False)

@@ -40,6 +40,7 @@ class TimelineLayout:
     layer_header: Rect
     layer_body: Rect
     splitter: Rect
+    column_divider: Rect
     work_area: Rect
     ruler: Rect
     track_body: Rect
@@ -100,6 +101,15 @@ def compute_layout(
     track_body = Rect(right_x, AETheme.FOOTER_HEIGHT, right_w, body_h)
     splitter = Rect(left_w, AETheme.FOOTER_HEIGHT, splitter_w, clamped_height - AETheme.FOOTER_HEIGHT)
 
+    # Small divider between "Layer Name" and "Parent & Link" (header row only).
+    # Zero-width when the Parent column is hidden (narrow sidebar).
+    if left_w > 280.0:
+        divider_cx = left_w - AETheme.PARENT_COL_WIDTH - 3.0
+        divider_w = AETheme.COLUMN_DIVIDER_HIT_WIDTH
+        column_divider = Rect(divider_cx - divider_w * 0.5, body_top_y, divider_w, AETheme.LAYER_HEADER_HEIGHT)
+    else:
+        column_divider = Rect(0.0, 0.0, 0.0, 0.0)
+
     # Footer
     footer_left = Rect(0.0, 0.0, left_w, AETheme.FOOTER_HEIGHT)
     footer_right = Rect(right_x, 0.0, right_w, AETheme.FOOTER_HEIGHT)
@@ -114,6 +124,7 @@ def compute_layout(
         layer_header=layer_header,
         layer_body=layer_body,
         splitter=splitter,
+        column_divider=column_divider,
         work_area=work_area,
         ruler=ruler,
         track_body=track_body,
@@ -135,6 +146,8 @@ def hit_test_zone(px: float, py: float, layout: TimelineLayout) -> str:
         return "TOP_LEFT_BAR"
     if layout.splitter.contains(px, py):
         return "SPLITTER"
+    if layout.column_divider.w > 0.0 and layout.column_divider.contains(px, py):
+        return "COLUMN_DIVIDER"
     if layout.work_area.contains(px, py):
         return "WORK_AREA"
     if layout.ruler.contains(px, py):
@@ -148,3 +161,31 @@ def hit_test_zone(px: float, py: float, layout: TimelineLayout) -> str:
     if layout.footer_left.contains(px, py) or layout.footer_right.contains(px, py):
         return "FOOTER"
     return "PANEL"
+
+
+# Blender window cursor names (``Window.cursor_set``) for resizable zones.
+_ZONE_CURSORS: dict[str, str] = {
+    "SPLITTER": "MOVE_X",
+    "COLUMN_DIVIDER": "MOVE_X",
+    "RESIZE_GRIP": "MOVE_Y",
+}
+
+BAR_EDGE_HIT_PX = 6.0
+BAR_MIN_WIDTH_PX = 6.0
+
+
+def cursor_for_zone(zone: str) -> str:
+    """Return the Blender cursor name for a hovered zone ("" means default arrow)."""
+    return _ZONE_CURSORS.get(zone, "")
+
+
+def bar_hit_mode(mx: float, bar_x1: float, bar_x2: float, edge_px: float = BAR_EDGE_HIT_PX) -> str | None:
+    """Classify a mouse X against a layer duration bar: "TRIM_IN", "TRIM_OUT", "MOVE" or None."""
+    bar_x2 = max(bar_x1 + BAR_MIN_WIDTH_PX, bar_x2)
+    if mx < bar_x1 - 4.0 or mx > bar_x2 + 4.0:
+        return None
+    if abs(mx - bar_x1) <= edge_px:
+        return "TRIM_IN"
+    if abs(mx - bar_x2) <= edge_px:
+        return "TRIM_OUT"
+    return "MOVE"

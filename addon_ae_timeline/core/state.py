@@ -19,6 +19,8 @@ class TimelineRuntimeState:
     is_dragging_keyframes: bool = False
     is_box_selecting: bool = False
     box_zone: str = ""
+    splitter_grip: str = ""  # "SPLITTER" or "COLUMN_DIVIDER": which grip started the sidebar drag
+    cursor_kind: str = ""    # window modal cursor currently applied ("" = default)
     box_start_x: float = 0.0
     box_start_y: float = 0.0
     box_end_x: float = 0.0
@@ -46,11 +48,13 @@ class TimelineRuntimeState:
     visible_props: dict[str, tuple[str, ...]] = field(default_factory=dict)
     selected_layers: set[str] = field(default_factory=set)
     selected_keyframes: set[tuple[str, str, int]] = field(default_factory=set)
+    selected_props: set[tuple[str, str]] = field(default_factory=set)
 
     def reset_interactions(self) -> None:
         self.is_scrubbing = False
         self.is_panning = False
         self.is_dragging_splitter = False
+        self.splitter_grip = ""
         self.is_resizing_height = False
         self.is_dragging_keyframes = False
         self.is_box_selecting = False

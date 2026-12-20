@@ -16,7 +16,7 @@ from addon_ae_timeline.core.time_math import (
     visible_frame_range,
     x_to_frame,
 )
-from addon_ae_timeline.ui.layout import compute_layout, hit_test_zone
+from addon_ae_timeline.ui.layout import bar_hit_mode, compute_layout, cursor_for_zone, hit_test_zone
 
 
 class TestTimeMath(unittest.TestCase):
@@ -65,6 +65,38 @@ class TestLayoutAndHitTest(unittest.TestCase):
         self.assertEqual(hit_test_zone(50.0, 10.0, layout), "FOOTER")
 
 
+class TestColumnDividerAndCursors(unittest.TestCase):
+    def test_column_divider_zone(self) -> None:
+        layout = compute_layout(1200.0, 800.0, 300.0, 0.38)
+        cd = layout.column_divider
+        self.assertGreater(cd.w, 0.0)
+        self.assertLess(cd.right, layout.splitter.x)
+        self.assertEqual(hit_test_zone(cd.x + cd.w * 0.5, cd.y + 4.0, layout), "COLUMN_DIVIDER")
+
+    def test_column_divider_hidden_on_narrow_sidebar(self) -> None:
+        layout = compute_layout(600.0, 800.0, 300.0, 0.30)  # left panel ~180px
+        self.assertEqual(layout.column_divider.w, 0.0)
+
+    def test_wider_sidebar_shrinks_track_area(self) -> None:
+        narrow = compute_layout(1200.0, 800.0, 300.0, 0.30)
+        wide = compute_layout(1200.0, 800.0, 300.0, 0.50)
+        self.assertGreater(wide.layer_body.w, narrow.layer_body.w)
+        self.assertLess(wide.track_body.w, narrow.track_body.w)
+
+    def test_cursor_for_zone(self) -> None:
+        self.assertEqual(cursor_for_zone("SPLITTER"), "MOVE_X")
+        self.assertEqual(cursor_for_zone("COLUMN_DIVIDER"), "MOVE_X")
+        self.assertEqual(cursor_for_zone("RESIZE_GRIP"), "MOVE_Y")
+        self.assertEqual(cursor_for_zone("TRACK_BODY"), "")
+
+    def test_bar_hit_mode(self) -> None:
+        self.assertEqual(bar_hit_mode(101.0, 100.0, 300.0), "TRIM_IN")
+        self.assertEqual(bar_hit_mode(298.0, 100.0, 300.0), "TRIM_OUT")
+        self.assertEqual(bar_hit_mode(200.0, 100.0, 300.0), "MOVE")
+        self.assertIsNone(bar_hit_mode(50.0, 100.0, 300.0))
+        self.assertIsNone(bar_hit_mode(400.0, 100.0, 300.0))
+
+
 class TestRuntimeState(unittest.TestCase):
     def test_reset_interactions(self) -> None:
         state = TimelineRuntimeState(is_scrubbing=True, is_panning=True, hovered_zone="RULER")
@@ -72,6 +104,13 @@ class TestRuntimeState(unittest.TestCase):
         self.assertFalse(state.is_scrubbing)
         self.assertFalse(state.is_panning)
         self.assertEqual(state.hovered_zone, "NONE")
+
+    def test_reset_clears_splitter_grip_but_keeps_selection(self) -> None:
+        state = TimelineRuntimeState(is_dragging_splitter=True, splitter_grip="COLUMN_DIVIDER")
+        state.selected_props.add(("Cube", "Position"))
+        state.reset_interactions()
+        self.assertEqual(state.splitter_grip, "")
+        self.assertIn(("Cube", "Position"), state.selected_props)
 
 
 if __name__ == "__main__":

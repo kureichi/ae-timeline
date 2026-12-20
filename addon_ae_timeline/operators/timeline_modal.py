@@ -16,7 +16,7 @@ from ..core.layer_model import TRANSFORM_PROPERTIES, collect_scene_layers
 from ..core.state import get_runtime_state
 from ..core.time_math import clamp, frame_to_x, x_to_frame
 from ..properties.timeline_props import ensure_object_ae_range, sync_scene_layer_visibility
-from ..ui.layout import compute_layout, hit_test_zone
+from ..ui.layout import bar_hit_mode, compute_layout, cursor_for_zone, hit_test_zone
 from ..ui.renderer import draw_timeline_callback
 from ..ui.theme import AETheme
 
@@ -97,6 +97,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
 
         region = context.region
         if region is None or context.area is None or context.area.type != "VIEW_3D":
+            self._set_cursor(context, "")
             return {"PASS_THROUGH"}
 
         settings = scene.ae_timeline
@@ -201,12 +202,13 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
 
         if state.is_dragging_splitter:
             if event.type == "MOUSEMOVE":
-                ratio = mx / max(1.0, float(region.width))
+                ratio = state.drag_initial_split_ratio + (mx - state.drag_start_x) / max(1.0, float(region.width))
                 settings.split_ratio = clamp(ratio, 0.22, 0.65)
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
             if event.type == "LEFTMOUSE" and event.value == "RELEASE":
                 state.is_dragging_splitter = False
+                state.splitter_grip = ""
                 return {"RUNNING_MODAL"}
 
         if state.is_resizing_height:
@@ -225,6 +227,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
 
         zone = hit_test_zone(mx, my, layout)
         if zone == "OUTSIDE":
+            self._set_cursor(context, "")
             if state.hovered_zone != "OUTSIDE":
                 state.hovered_zone = "OUTSIDE"
                 state.hovered_layer_name = None
@@ -235,11 +238,16 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             prev_zone = state.hovered_zone
             prev_layer = state.hovered_layer_name
             state.hovered_zone = zone
+            hovered_prop: str | None = None
             if zone in {"LAYER_BODY", "TRACK_BODY"}:
-                hovered_layer, _ = self._row_at_y(context, layout.layer_body.top, my, settings.scroll_y)
+                hovered_layer, hovered_prop = self._row_at_y(context, layout.layer_body.top, my, settings.scroll_y)
                 state.hovered_layer_name = hovered_layer
             else:
                 state.hovered_layer_name = None
+            self._set_cursor(
+                context,
+                self._hover_cursor_kind(context, zone, state.hovered_layer_name, hovered_prop, layout, settings, mx),
+            )
             if state.hovered_zone != prev_zone or state.hovered_layer_name != prev_layer:
                 _tag_redraw_view3d(context)
             return {"RUNNING_MODAL"}
@@ -302,8 +310,11 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 state.drag_initial_panel_height = settings.panel_height
                 return {"RUNNING_MODAL"}
 
-            if zone == "SPLITTER":
+            if zone in {"SPLITTER", "COLUMN_DIVIDER"}:
                 state.is_dragging_splitter = True
+                state.splitter_grip = zone
+                state.drag_start_x = mx
+                state.drag_initial_split_ratio = settings.split_ratio
                 return {"RUNNING_MODAL"}
 
             if zone == "GRAPH_TOGGLE":
@@ -333,6 +344,40 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             return {"RUNNING_MODAL"}
 
         return {"PASS_THROUGH"}
+
+    def _set_cursor(self, context: bpy.types.Context, kind: str) -> None:
+        """Apply a window modal cursor ("MOVE_X", "MOVE_Y") or restore the default with ""."""
+        state = get_runtime_state()
+        window = getattr(context, "window", None)
+        if window is None or kind == state.cursor_kind:
+            return
+        if state.cursor_kind:
+            window.cursor_modal_restore()
+        if kind:
+            window.cursor_modal_set(kind)
+        state.cursor_kind = kind
+
+    def _hover_cursor_kind(
+        self,
+        context: bpy.types.Context,
+        zone: str,
+        layer_name: str | None,
+        prop_name: str | None,
+        layout,
+        settings,
+        mx: float,
+    ) -> str:
+        """Cursor for the hovered spot: resize arrows on grips and on layer bar edges."""
+        kind = cursor_for_zone(zone)
+        if kind or zone != "TRACK_BODY" or layer_name is None or prop_name is not None:
+            return kind
+        obj = context.scene.objects.get(layer_name)
+        if obj is None:
+            return ""
+        frame_in, frame_out = ensure_object_ae_range(obj, context.scene)
+        x1 = frame_to_x(frame_in, layout.track_body.x, settings.scroll_x, settings.pixels_per_frame)
+        x2 = frame_to_x(frame_out, layout.track_body.x, settings.scroll_x, settings.pixels_per_frame)
+        return "MOVE_X" if bar_hit_mode(mx, x1, x2) in {"TRIM_IN", "TRIM_OUT"} else ""
 
     def _row_at_y(
         self,
@@ -415,6 +460,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         state = get_runtime_state()
         state.selected_layers.clear()
         state.selected_keyframes.clear()
+        state.selected_props.clear()
         bpy.ops.object.select_all(action="DESELECT")
         context.view_layer.objects.active = None
 
@@ -422,6 +468,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         state = get_runtime_state()
         if not additive:
             state.selected_layers.clear()
+            state.selected_props.clear()
             bpy.ops.object.select_all(action="DESELECT")
 
         state.selected_layers.add(obj.name)
@@ -451,6 +498,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         if state.box_zone == "TRACK_BODY":
             if not additive:
                 state.selected_keyframes.clear()
+                state.selected_props.clear()
             for layer in layers:
                 cursor_y -= AETheme.ROW_HEIGHT
                 if not layer.expanded:
@@ -469,6 +517,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         if state.box_zone == "LAYER_BODY":
             if not additive:
                 state.selected_layers.clear()
+                state.selected_props.clear()
                 bpy.ops.object.select_all(action="DESELECT")
             for layer in layers:
                 row_y = cursor_y - AETheme.ROW_HEIGHT
@@ -480,7 +529,11 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                         obj.select_set(True)
                         context.view_layer.objects.active = obj
                 if layer.expanded:
-                    cursor_y -= len(layer.properties) * AETheme.SUB_ROW_HEIGHT
+                    for prop_name in layer.properties:
+                        sub_y = cursor_y - AETheme.SUB_ROW_HEIGHT
+                        cursor_y = sub_y
+                        if sub_y + AETheme.SUB_ROW_HEIGHT >= by1 and sub_y <= by2:
+                            state.selected_props.add((layer.name, prop_name))
 
     def _handle_layer_click(
         self,
@@ -537,6 +590,16 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                     }
                 else:
                     insert_property_keyframe(obj, prop_name, current_frame)
+                return
+
+            # Property name / value area: select the property row (shift = toggle)
+            if mx > 70.0:
+                key = (layer_name, prop_name)
+                if event.shift:
+                    state.selected_props.symmetric_difference_update({key})
+                else:
+                    state.selected_props = {key}
+                    state.selected_keyframes.clear()
                 return
 
             self._start_box_select("LAYER_BODY", mx, my)
@@ -604,6 +667,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                         state.selected_keyframes.add(hit_kf)
                 elif hit_kf not in state.selected_keyframes:
                     state.selected_keyframes = {hit_kf}
+                    state.selected_props.clear()
                 state.is_dragging_keyframes = True
                 state.drag_start_x = mx
                 state.drag_kf_last_delta = 0
@@ -615,26 +679,21 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         frame_in, frame_out = ensure_object_ae_range(obj, context.scene)
         bar_x1 = frame_to_x(frame_in, layout.track_body.x, settings.scroll_x, settings.pixels_per_frame)
         bar_x2 = frame_to_x(frame_out, layout.track_body.x, settings.scroll_x, settings.pixels_per_frame)
-        bar_x2 = max(bar_x1 + 6.0, bar_x2)
 
-        if bar_x1 - 4.0 <= mx <= bar_x2 + 4.0:
+        bar_mode = bar_hit_mode(mx, bar_x1, bar_x2)
+        if bar_mode is not None:
             self._select_layer_object(context, obj, additive=event.shift)
             state.drag_bar_layer = layer_name
             state.drag_start_x = mx
             state.drag_initial_frame_in = frame_in
             state.drag_initial_frame_out = frame_out
-
-            if abs(mx - bar_x1) <= 6.0:
-                state.drag_bar_mode = "TRIM_IN"
-            elif abs(mx - bar_x2) <= 6.0:
-                state.drag_bar_mode = "TRIM_OUT"
-            else:
-                state.drag_bar_mode = "MOVE"
+            state.drag_bar_mode = bar_mode
         else:
             self._start_box_select("TRACK_BODY", mx, my)
 
     def _cleanup(self, context: bpy.types.Context) -> None:
         state = get_runtime_state()
+        self._set_cursor(context, "")
         state.is_running = False
         state.reset_interactions()
         remove_draw_handler()
@@ -700,6 +759,9 @@ def register() -> None:
 def unregister() -> None:
     _unregister_keymap()
     state = get_runtime_state()
+    if state.cursor_kind and bpy.context.window is not None:
+        bpy.context.window.cursor_modal_restore()
+    state.cursor_kind = ""
     state.is_running = False
     state.reset_interactions()
     remove_draw_handler()

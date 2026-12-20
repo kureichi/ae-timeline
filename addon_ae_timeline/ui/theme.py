@@ -16,6 +16,7 @@ class AETheme:
     BG_ROW_EVEN: RGBA = (0.137, 0.137, 0.137, 0.96)    # #232323
     BG_ROW_ODD: RGBA = (0.153, 0.153, 0.153, 0.96)     # #272727
     BG_ROW_SUB: RGBA = (0.118, 0.118, 0.118, 0.96)     # #1E1E1E
+    BG_ROW_SUB_SELECTED: RGBA = (0.205, 0.220, 0.250, 0.96)  # property row / keyframe selected
     BG_ROW_SELECTED: RGBA = (0.255, 0.325, 0.435, 0.98)
     BG_TRACK_SELECTED: RGBA = (0.195, 0.220, 0.260, 0.96)
     BG_ROW_HOVER: RGBA = (0.188, 0.188, 0.200, 0.96)
@@ -28,6 +29,7 @@ class AETheme:
     BORDER_DARK: RGBA = (0.065, 0.065, 0.065, 1.0)     # #101010
     BORDER_SUBTLE: RGBA = (0.220, 0.220, 0.220, 1.0)   # #383838
     SPLITTER: RGBA = (0.075, 0.075, 0.075, 1.0)
+    COLUMN_GRIP: RGBA = (0.0, 0.0, 0.0, 1.0)            # small black column resize line
     SPLITTER_HOVER: RGBA = (0.290, 0.620, 1.000, 0.85)
 
     # Ruler & Work Area
@@ -42,6 +44,7 @@ class AETheme:
     # Playhead / CTI (AE Blue)
     PLAYHEAD: RGBA = (0.243, 0.608, 1.000, 1.0)        # #3E9BFF
     PLAYHEAD_LINE: RGBA = (0.243, 0.608, 1.000, 0.90)
+    PLAYHEAD_FRAME_BOX: RGBA = (1.000, 1.000, 1.000, 0.12)  # one-frame-wide box right of the CTI line
 
     # Text
     TEXT_PRIMARY: RGBA = (0.830, 0.830, 0.830, 1.0)
@@ -64,4 +67,6 @@ class AETheme:
     ROW_HEIGHT: float = 22.0
     SUB_ROW_HEIGHT: float = 20.0
     SPLITTER_WIDTH: float = 4.0
+    PARENT_COL_WIDTH: float = 92.0         # "Parent & Link" column width (shown when left panel > 280px)
+    COLUMN_DIVIDER_HIT_WIDTH: float = 8.0  # grab zone of the small divider between Layer Name and Parent
     RESIZE_GRIP_HEIGHT: float = 5.0

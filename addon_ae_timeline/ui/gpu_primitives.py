@@ -242,6 +242,9 @@ def draw_text(
     blf.position(font_id, x, y, 0.0)
     blf.color(font_id, *color)
     blf.draw(font_id, text)
+    # blf may leave the GPU blend state changed; re-enable alpha so translucent
+    # shapes drawn afterwards (marquee, playhead box, bars) actually blend.
+    gpu.state.blend_set("ALPHA")
 
 
 def measure_text_width(text: str, size: int = 11, font_id: int = 0) -> float:
