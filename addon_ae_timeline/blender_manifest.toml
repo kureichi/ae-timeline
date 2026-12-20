@@ -1,0 +1,10 @@
+schema_version = "1.0.0"
+
+id = "ae_timeline"
+version = "0.1.0"
+name = "AE Timeline"
+tagline = "Adobe After Effects-style timeline and animation workflow for Blender 5.x"
+maintainer = "AE Timeline Contributors"
+type = "add-on"
+blender_version_min = "5.0.0"
+license = ["SPDX:GPL-3.0-or-later"]
