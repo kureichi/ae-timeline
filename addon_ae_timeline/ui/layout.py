@@ -210,3 +210,9 @@ def value_field_spans(texts, x_start: float, measure) -> list[tuple[float, float
         spans.append((x, x + w))
         x += w + sep_w
     return spans
+
+
+def scale_chain_rect(value_x: float, sub_y: float, row_h: float) -> Rect:
+    """Hit/draw box of the Scale chain toggle, just left of the first value number."""
+    size = 14.0
+    return Rect(value_x - size - 5.0, sub_y + (row_h - size) * 0.5, size, size)

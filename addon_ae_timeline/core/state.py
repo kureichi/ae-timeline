@@ -31,6 +31,7 @@ class TimelineRuntimeState:
     value_target: tuple[str, str, int] | None = None
     value_start_x: float = 0.0
     value_start: float = 0.0
+    value_start_all: tuple[float, ...] = ()  # all components of the property when the drag started
     value_moved: bool = False
     editing_value: tuple[str, str, int] | None = None
     edit_text: str = ""

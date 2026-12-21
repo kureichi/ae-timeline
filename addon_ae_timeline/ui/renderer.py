@@ -35,6 +35,7 @@ from .gpu_primitives import (
     draw_circle_filled,
     draw_diamond,
     draw_icon_eye,
+    draw_icon_chain,
     draw_icon_graph,
     draw_icon_graph_auto_height,
     draw_icon_search,
@@ -49,7 +50,7 @@ from .gpu_primitives import (
     draw_text,
     measure_text_width,
 )
-from .layout import Rect, TimelineLayout, compute_layout, value_field_spans
+from .layout import Rect, TimelineLayout, compute_layout, scale_chain_rect, value_field_spans
 from .theme import AETheme
 
 
@@ -186,6 +187,10 @@ def _draw_value_fields(layer: LayerItem, prop_name: str, lb: Rect, sub_y: float,
     if values is None:
         draw_text("0.0, 0.0, 0.0", x0, y_text, size=10, color=AETheme.TEXT_SECONDARY)  # Anchor Point (read-only)
         return
+
+    if prop_name == "Scale":
+        chain = scale_chain_rect(x0, sub_y, AETheme.SUB_ROW_HEIGHT)
+        draw_icon_chain(chain.x + chain.w * 0.5, chain.y + chain.h * 0.5, layer.link_scale)
 
     texts = format_value_components(prop_name, values)
     spans = value_field_spans(texts, x0, lambda t: measure_text_width(t, 10))
