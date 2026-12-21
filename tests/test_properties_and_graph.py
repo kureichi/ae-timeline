@@ -221,6 +221,23 @@ class TestGraphEditorUx(unittest.TestCase):
         self.assertEqual([k.co.x for k in self.obj.fcurves[1].keyframe_points], [1.0, 9.0])
 
 
+class TestRotationSplit(unittest.TestCase):
+    def test_rotation_always_expands_to_xyz(self) -> None:
+        names = km.expand_property_names(("Position", "Scale", "Rotation", "Opacity"), False)
+        self.assertEqual(
+            names, ("Position", "Scale", "X Rotation", "Y Rotation", "Z Rotation", "Opacity")
+        )
+
+    def test_position_and_rotation_both_split(self) -> None:
+        names = km.expand_property_names(("Position", "Rotation"), True)
+        self.assertEqual(len(names), 6)
+
+    def test_split_rows_edit_single_axis(self) -> None:
+        spec = km.PROP_SPECS["Y Rotation"]
+        self.assertEqual(spec.indices, (1,))
+        self.assertEqual(spec.data_path, "rotation_euler")
+ 
+
 class TestHandleClamp(unittest.TestCase):
     def test_right_handle_stops_at_next_key(self) -> None:
         x, y = gm.clamp_handle_to_neighbour(10.0, 0.0, 50.0, 8.0, "R", 30.0)
