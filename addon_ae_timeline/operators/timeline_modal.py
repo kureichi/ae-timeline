@@ -258,7 +258,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                     if not event.shift:
                         if settings.show_graph_editor and state.box_zone == "TRACK_BODY":
                             # Graph editor: only drop the keyframe selection, keep the shown properties
-                            state.selected_keyframes.clear()
+                            self._clear_graph_keyframe_selection()
                         else:
                             self._deselect_all(context)
                 else:
@@ -848,6 +848,17 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         state.selected_keyframes.clear()
         scene.frame_set(scene.frame_current)
 
+    def _clear_graph_keyframe_selection(self) -> None:
+        """Drop the keyframe selection but keep their properties shown in the graph.
+
+        The graph displays properties that are selected or that own selected keyframes. Keyframes
+        selected in the normal view are not backed by a property selection, so clearing them
+        directly would make the whole graph vanish; promote their properties first.
+        """
+        state = get_runtime_state()
+        state.selected_props |= {(layer, prop) for layer, prop, _frame in state.selected_keyframes}
+        state.selected_keyframes.clear()
+
     def _deselect_all(self, context: bpy.types.Context) -> None:
         state = get_runtime_state()
         state.selected_layers.clear()
@@ -934,7 +945,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         if state.box_zone == "TRACK_BODY" and settings.show_graph_editor:
             g = self._graph_context(context, layout, settings)
             if not additive:
-                state.selected_keyframes.clear()
+                self._clear_graph_keyframe_selection()
             for ch in g.channels:
                 for key in ch.keys:
                     kx, ky = g.to_x(key.frame), g.to_y(key.value)
