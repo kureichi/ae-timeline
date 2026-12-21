@@ -29,6 +29,11 @@ Key features to be implemented:
   - `feat(ui): implement 2d gpu timeline canvas and playhead`
   - `fix(timeline): correct frame conversion math on high-dpi displays`
   - `docs(agents): update agent documentation and architecture roadmap`
+  - The `<description>` **must be an imperative sentence** (command form), e.g. `add`, `fix`, `limit`, `remove`, `implement`. Do not use past tense (`added`) or noun phrases (`handle clamp`).
+    - Good: `fix(graph): limit handle drag to the neighbouring keyframes`
+    - Bad: `fix(graph): handle clamp fixed` / `fix(graph): handles limit`
+  - Split commits per feature/fix so descriptions do not pile up in one commit.
+- **Pull Requests**: never push directly to `main`. Use one branch and one pull request per feature/fix.
 - **Communication Style**:
   - Bahasa Indonesia dalam percakapan.
   - Gunakan panggilan "Aku/Kamu".

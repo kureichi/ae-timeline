@@ -414,6 +414,33 @@ def finalize_graph_transform(scene, entries: list[GraphEntry]) -> dict[tuple[str
     return mapping
 
 
+def clamp_handle_to_neighbour(
+    key_x: float,
+    key_y: float,
+    handle_x: float,
+    handle_y: float,
+    side: str,
+    neighbour_x: float | None,
+) -> tuple[float, float]:
+    """Keep a handle on its own side of the key and no further than the neighbouring keyframe.
+
+    When the handle is cut short its direction is preserved (the value offset is scaled with the
+    horizontal offset) so the curve slope does not jump while dragging past the neighbour.
+    """
+    if side == "R":
+        x = max(handle_x, key_x)
+        if neighbour_x is not None:
+            x = min(x, neighbour_x)
+    else:
+        x = min(handle_x, key_x)
+        if neighbour_x is not None:
+            x = max(x, neighbour_x)
+    dx = handle_x - key_x
+    if abs(dx) > 1e-9 and x != handle_x:
+        handle_y = key_y + (handle_y - key_y) * (x - key_x) / dx
+    return x, handle_y
+
+
 def set_key_handle(
     scene,
     channel: GraphChannel,
@@ -429,7 +456,14 @@ def set_key_handle(
         return
     kp = fc.keyframe_points[point_index]
     key_x = float(kp.co.x)
-    x = max(frame_x, key_x) if side == "R" else min(frame_x, key_x)
+    key_y = float(kp.co.y)
+    value = display_y / channel.scale
+    # A handle may reach at most the neighbouring keyframe on its side.
+    if side == "R":
+        limit = float(fc.keyframe_points[point_index + 1].co.x) if point_index + 1 < len(fc.keyframe_points) else None
+    else:
+        limit = float(fc.keyframe_points[point_index - 1].co.x) if point_index > 0 else None
+    x, value = clamp_handle_to_neighbour(key_x, key_y, frame_x, value, side, limit)
     kp.interpolation = "BEZIER"
     # Broken (FREE) handles stay independent; otherwise keep them aligned.
     if "FREE" not in (kp.handle_left_type, kp.handle_right_type):
@@ -440,7 +474,6 @@ def set_key_handle(
     kp.select_control_point = False
     kp.select_left_handle = side == "L"
     kp.select_right_handle = side == "R"
-    value = display_y / channel.scale
     if side == "R":
         kp.handle_right = (x, value)
     else:
