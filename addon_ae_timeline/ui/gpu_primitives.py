@@ -256,6 +256,19 @@ def draw_icon_graph(cx: float, cy: float, active: bool) -> None:
     draw_rect(cx + 5.5, cy + 3.5, 3.0, 3.0, col)
 
 
+def draw_icon_chain(cx: float, cy: float, linked: bool) -> None:
+    """Scale chain toggle: two interlocked links when linked, two separate ones when not."""
+    col = (0.290, 0.639, 1.0, 1.0) if linked else (0.62, 0.62, 0.62, 1.0)
+    overlap = 2.0 if linked else -1.5
+    h = 2.6
+    # left link
+    l0, l1 = cx - 6.5, cx + overlap
+    draw_polyline(((l0, cy - h), (l1, cy - h), (l1, cy + h), (l0, cy + h), (l0, cy - h)), col, width=1.4)
+    # right link
+    r0, r1 = cx - overlap, cx + 6.5
+    draw_polyline(((r0, cy - h), (r1, cy - h), (r1, cy + h), (r0, cy + h), (r0, cy - h)), col, width=1.4)
+
+
 def draw_icon_search(cx: float, cy: float, color: RGBA) -> None:
     """Draw a magnifying glass icon."""
     pts = []

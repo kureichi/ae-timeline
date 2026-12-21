@@ -39,6 +39,7 @@ from ..core.keyframe_model import (
     get_property_keyframes,
     get_property_values,
     insert_property_keyframe,
+    linked_scale_values,
     move_property_keyframe,
     set_easy_ease,
     set_property_value,
@@ -49,7 +50,14 @@ from ..core.state import get_runtime_state
 from ..core.time_math import clamp, frame_to_x, x_to_frame
 from ..properties.timeline_props import ensure_object_ae_range, sync_scene_layer_visibility
 from ..ui.gpu_primitives import measure_text_width
-from ..ui.layout import bar_hit_mode, compute_layout, cursor_for_zone, hit_test_zone, value_field_spans
+from ..ui.layout import (
+    bar_hit_mode,
+    compute_layout,
+    cursor_for_zone,
+    hit_test_zone,
+    scale_chain_rect,
+    value_field_spans,
+)
 from ..ui.renderer import draw_timeline_callback
 from ..ui.theme import AETheme
 
@@ -214,7 +222,9 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 if state.value_moved and obj is not None:
                     multiplier = 10.0 if event.shift else (0.1 if event.ctrl else 1.0)
                     step = PROP_SPECS[prop_name].step * multiplier
-                    self._apply_value(context, obj, prop_name, comp, state.value_start + dx * step)
+                    self._apply_value(
+                        context, obj, prop_name, comp, state.value_start + dx * step, state.value_start_all
+                    )
                     _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
             if event.type == "LEFTMOUSE" and event.value == "RELEASE":
@@ -709,9 +719,18 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         prop_name: str,
         comp: int,
         value: float,
+        base: tuple[float, ...] | None = None,
     ) -> None:
-        """Write a property value; with the stopwatch on, also key it at the current frame."""
-        if not set_property_value(obj, prop_name, comp, value):
+        """Write a property value; with the stopwatch on, also key it at the current frame.
+
+        With the Scale chain on, the other components follow ``base`` (the values before the edit
+        started) so scrubbing keeps their ratio.
+        """
+        if prop_name == "Scale" and obj.ae_timeline.link_scale:
+            start = base if base else get_property_values(obj, prop_name)
+            for i, v in enumerate(linked_scale_values(start, comp, value)):
+                set_property_value(obj, prop_name, i, v)
+        elif not set_property_value(obj, prop_name, comp, value):
             return
         if get_property_keyframes(obj, prop_name):
             insert_property_keyframe(obj, prop_name, int(context.scene.frame_current))
@@ -1053,13 +1072,24 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                     insert_property_keyframe(obj, prop_name, current_frame)
                 return
 
+            # Scale chain toggle (left of the values)
+            if prop_name == "Scale" and layout.layer_body.w > 280.0:
+                chain = scale_chain_rect(
+                    layout.layer_body.right - AETheme.VALUE_COL_WIDTH, 0.0, AETheme.SUB_ROW_HEIGHT
+                )
+                if chain.x <= mx <= chain.right:
+                    obj.ae_timeline.link_scale = not obj.ae_timeline.link_scale
+                    self._undo_push("AE Timeline: Toggle Scale Link")
+                    return
+
             # Blue value number: drag to scrub, click to type
             comp = self._value_field_at(obj, prop_name, mx, layout)
             if comp is not None:
                 state.is_dragging_value = True
                 state.value_target = (layer_name, prop_name, comp)
                 state.value_start_x = mx
-                state.value_start = get_property_values(obj, prop_name)[comp]
+                state.value_start_all = get_property_values(obj, prop_name)
+                state.value_start = state.value_start_all[comp]
                 state.value_moved = False
                 return
 

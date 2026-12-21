@@ -260,6 +260,19 @@ class TestHandleClamp(unittest.TestCase):
         self.assertEqual(x, 10.0)
 
 
+class TestScaleChain(unittest.TestCase):
+    def test_all_components_scale_by_same_factor(self) -> None:
+        self.assertEqual(km.linked_scale_values((100.0, 50.0, 200.0), 0, 150.0), (150.0, 75.0, 300.0))
+
+    def test_edited_component_is_exact(self) -> None:
+        out = km.linked_scale_values((30.0, 60.0, 90.0), 1, 20.0)
+        self.assertEqual(out[1], 20.0)
+        self.assertAlmostEqual(out[0], 10.0)
+
+    def test_zero_base_sets_all_equal(self) -> None:
+        self.assertEqual(km.linked_scale_values((0.0, 40.0, 40.0), 0, 25.0), (25.0, 25.0, 25.0))
+
+
 class TestAntiAliasGeometry(unittest.TestCase):
     def test_polyline_mesh_feathers_edges(self) -> None:
         from addon_ae_timeline.ui import aa_geometry as aa
