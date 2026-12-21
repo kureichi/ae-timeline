@@ -60,6 +60,7 @@ _MOUSE_EVENT_TYPES = {
     "WHEELUPMOUSE", "WHEELDOWNMOUSE", "WHEELINMOUSE", "WHEELOUTMOUSE",
     "TRACKPADPAN", "TRACKPADZOOM", "MOUSEROTATE", "WINDOW_DEACTIVATE",
 }
+_CURSOR_EVENT_TYPES = {"MOUSEMOVE", "INBETWEEN_MOUSEMOVE"}
 _VALUE_EDIT_CHARS = "0123456789.,-+"
 
 _AE_PROP_SHORTCUTS: dict[str, str] = {
@@ -167,6 +168,13 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                         state.edit_text += "." if event.unicode == "," else event.unicode
                     _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
+
+        # The cursor follows the active drag (and returns to normal when it ends) instead of
+        # keeping whatever hover cursor was set before the drag started.
+        if event.type in _CURSOR_EVENT_TYPES:
+            active = self._active_drag_cursor(state)
+            if active is not None:
+                self._set_cursor(context, active)
 
         # Handle active drag states first
         if state.is_scrubbing:
@@ -733,6 +741,27 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         if obj is not None:
             self._apply_value(context, obj, prop_name, comp, value)
             self._undo_push("AE Timeline: Edit Value")
+
+    @staticmethod
+    def _active_drag_cursor(state) -> str | None:
+        """Cursor to show while a drag is running, or None when no drag is active."""
+        if state.is_resizing_height:
+            return "MOVE_Y"
+        if state.is_dragging_splitter:
+            return "MOVE_X"
+        if state.is_dragging_value:
+            return "SCROLL_X"
+        if state.drag_bar_layer is not None:
+            return "MOVE_X" if state.drag_bar_mode in {"TRIM_IN", "TRIM_OUT"} else ""
+        if (
+            state.is_scrubbing
+            or state.is_dragging_keyframes
+            or state.is_box_selecting
+            or state.is_panning
+            or state.graph_drag
+        ):
+            return ""
+        return None
 
     def _set_cursor(self, context: bpy.types.Context, kind: str) -> None:
         """Apply a window modal cursor ("MOVE_X", "MOVE_Y") or restore the default with ""."""
