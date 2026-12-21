@@ -437,9 +437,9 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
-        # Graph editor: Ctrl + Right Click on a graph line adds a keyframe there
+        # Graph editor: Ctrl + Left Click on a graph line adds a keyframe there
         if (
-            event.type == "RIGHTMOUSE"
+            event.type == "LEFTMOUSE"
             and event.value == "PRESS"
             and event.ctrl
             and zone == "TRACK_BODY"
@@ -728,10 +728,24 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             state.graph_manual_view = self._auto_fit_range(context, layout, settings)
         state.graph_auto_height = not state.graph_auto_height
 
+    def _graph_hover_cursor(self, context, layout, settings, mx: float, my: float) -> str:
+        g = self._graph_context(context, layout, settings)
+        if not g.channels:
+            return None
+        fit = compute_graph_view(g.channels)
+        return fit.vmin, fit.vmax
+
+    def _toggle_graph_auto_height(self, context, layout, settings) -> None:
+        """Switch auto-height; turning it off freezes the current range for manual zooming."""
+        state = get_runtime_state()
+        if state.graph_auto_height:
+            state.graph_manual_view = self._auto_fit_range(context, layout, settings)
+        state.graph_auto_height = not state.graph_auto_height
+
     def _graph_hover_cursor(self, context, layout, settings, mx: float, my: float, ctrl: bool = False) -> str:
         g = self._graph_context(context, layout, settings)
         if ctrl and self._curve_under_pointer(context, g, layout, settings, mx, my) is not None:
-            return "COPY"  # arrow with a plus: a click adds a keyframe here
+            return "COPY"  # arrow with a plus: Ctrl + click adds a keyframe here
         box = screen_box(selected_screen_points(g.channels, g.to_x, g.to_y))
         if box is None:
             return ""
