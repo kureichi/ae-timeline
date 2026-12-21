@@ -50,7 +50,15 @@ from .gpu_primitives import (
     draw_text,
     measure_text_width,
 )
-from .layout import Rect, TimelineLayout, compute_layout, scale_chain_rect, value_field_spans
+from .layout import (
+    SCALE_CHAIN_SLOT,
+    Rect,
+    TimelineLayout,
+    compute_layout,
+    scale_chain_rect,
+    value_field_layout,
+    value_start_x,
+)
 from .theme import AETheme
 
 
@@ -108,18 +116,19 @@ def _draw_layer_header(layout: TimelineLayout) -> None:
     _set_scissor(lh)
     y_text = lh.y + 6.0
     draw_icon_eye(lh.x + 13.0, lh.y + lh.h * 0.5, True, AETheme.TEXT_SECONDARY, AETheme.TEXT_MUTED)
-    draw_text("#", lh.x + 50.0, y_text, size=10, color=AETheme.TEXT_SECONDARY)
-    draw_text("Layer Name", lh.x + 68.0, y_text, size=10, color=AETheme.TEXT_SECONDARY)
+    draw_text("#", lh.x + layout.col1_x + 15.0, y_text, size=10, color=AETheme.TEXT_SECONDARY)
+    draw_text("Layer Name", lh.x + layout.col2_x + 5.0, y_text, size=10, color=AETheme.TEXT_SECONDARY)
     if lh.w > 280.0:
         draw_text("Parent & Link", lh.right - AETheme.PARENT_COL_WIDTH, y_text, size=10, color=AETheme.TEXT_SECONDARY)
     gpu.state.scissor_test_set(False)
 
-    # Small black lines at every column boundary (AE style): after the switches
-    # block and before "Layer Name". Only the Name/Parent divider below is draggable.
-    for gx in (lh.x + 35.0, lh.x + 63.0):
-        draw_line(gx, lh.y + 3.0, gx, lh.top - 3.0, AETheme.COLUMN_GRIP, width=2.0)
+    # Small black lines at every column boundary (AE style). Each one is draggable and widens the
+    # column before it: switches | label + # | Layer Name | Parent & Link.
+    for zone, gx in (("COL_DIVIDER_1", lh.x + layout.col1_x), ("COL_DIVIDER_2", lh.x + layout.col2_x)):
+        active = state.hovered_zone == zone or state.drag_col == int(zone[-1])
+        grip_col = AETheme.SPLITTER_HOVER if active else AETheme.COLUMN_GRIP
+        draw_line(gx, lh.y + 3.0, gx, lh.top - 3.0, grip_col, width=2.0)
 
-    # Draggable black resize line between "Layer Name" and "Parent & Link"
     cd = layout.column_divider
     if cd.w > 0.0:
         active = state.hovered_zone == "COLUMN_DIVIDER" or (
@@ -179,21 +188,31 @@ def _draw_work_area_and_ruler(context: bpy.types.Context, layout: TimelineLayout
     gpu.state.scissor_test_set(False)
 
 
+def _value_origin(layer: LayerItem, prop_name: str, lb: Rect) -> float:
+    """Left edge of the value numbers of a property row (see ``value_start_x``)."""
+    values = layer.values.get(prop_name)
+    if values is None:
+        return value_start_x(lb.right, measure_text_width("0.0, 0.0, 0.0", 10))
+    texts = format_value_components(prop_name, values)
+    slot = SCALE_CHAIN_SLOT if prop_name == "Scale" else 0.0
+    return value_field_layout(texts, lb.right, lambda t: measure_text_width(t, 10), slot)[0]
+
+
 def _draw_value_fields(layer: LayerItem, prop_name: str, lb: Rect, sub_y: float, state) -> None:
     """Blue, scrubbable value numbers next to a property (click to type, drag to scrub)."""
     values = layer.values.get(prop_name)
-    x0 = lb.right - AETheme.VALUE_COL_WIDTH
     y_text = sub_y + 5.0
     if values is None:
+        x0 = value_start_x(lb.right, measure_text_width("0.0, 0.0, 0.0", 10))
         draw_text("0.0, 0.0, 0.0", x0, y_text, size=10, color=AETheme.TEXT_SECONDARY)  # Anchor Point (read-only)
         return
 
+    texts = format_value_components(prop_name, values)
+    slot = SCALE_CHAIN_SLOT if prop_name == "Scale" else 0.0
+    x0, spans = value_field_layout(texts, lb.right, lambda t: measure_text_width(t, 10), slot)
     if prop_name == "Scale":
         chain = scale_chain_rect(x0, sub_y, AETheme.SUB_ROW_HEIGHT)
         draw_icon_chain(chain.x + chain.w * 0.5, chain.y + chain.h * 0.5, layer.link_scale)
-
-    texts = format_value_components(prop_name, values)
-    spans = value_field_spans(texts, x0, lambda t: measure_text_width(t, 10))
     for i, (text, (fx0, fx1)) in enumerate(zip(texts, spans)):
         target = (layer.name, prop_name, i)
         if state.editing_value == target:
@@ -273,11 +292,11 @@ def _draw_layers_and_tracks(
             draw_poly_filled(tri, AETheme.TEXT_SECONDARY)
 
             # Color label square + # index
-            draw_rect(lb.x + 36.0, row_y + 5.0, 9.0, AETheme.ROW_HEIGHT - 10.0, layer.label_color)
-            draw_text(f"{layer.index}", lb.x + 50.0, row_y + 6.0, size=10, color=AETheme.TEXT_SECONDARY)
+            draw_rect(lb.x + layout.col1_x + 1.0, row_y + 5.0, 9.0, AETheme.ROW_HEIGHT - 10.0, layer.label_color)
+            draw_text(f"{layer.index}", lb.x + layout.col1_x + 15.0, row_y + 6.0, size=10, color=AETheme.TEXT_SECONDARY)
 
             # Layer Name cell (bright light-gray pill when selected, matching AE reference)
-            name_cell_x = lb.x + 63.0
+            name_cell_x = lb.x + layout.col2_x
             name_cell_right = (lb.right - 98.0) if lb.w > 280.0 else (lb.right - 6.0)
             name_cell_w = max(20.0, name_cell_right - name_cell_x)
             # Selected only because a property was selected first -> white border, no fill
@@ -351,15 +370,21 @@ def _draw_layers_and_tracks(
                 draw_diamond(lb.x + 23.0, sub_cy, 4.4, AETheme.TEXT_ACCENT if on_kf else AETheme.TEXT_SECONDARY)
                 draw_poly_filled(((lb.x + 31.0, sub_cy + 4.0), (lb.x + 36.5, sub_cy), (lb.x + 31.0, sub_cy - 4.0)), next_col)
 
+                value_x0 = _value_origin(layer, prop_name, lb) if lb.w > 280.0 else None
                 # Stopwatch icon (blue when animated) + Property Name + Blue Value
-                draw_icon_stopwatch(lb.x + 62.0, sub_cy, has_kfs)
+                draw_icon_stopwatch(lb.x + layout.col2_x - 1.0, sub_cy, has_kfs)
                 if prop_selected:
                     # Lighter pill only behind the property name (not the whole row)
-                    pill_x = lb.x + 72.0
-                    pill_right = (lb.right - 140.0) if lb.w > 280.0 else (lb.right - 6.0)
-                    pill_w = min(96.0, pill_right - pill_x)
+                    # It runs the whole width of the Layer Name column, up to the divider line
+                    pill_x = lb.x + layout.col2_x + 9.0
+                    if lb.w > 280.0:
+                        pill_right = lb.right - AETheme.PARENT_COL_WIDTH - 3.0 - 5.0
+                        pill_right = min(pill_right, value_x0 - 5.0) if value_x0 is not None else pill_right
+                    else:
+                        pill_right = lb.right - 6.0
+                    pill_w = max(0.0, pill_right - pill_x)
                     draw_rect(pill_x, sub_y + 2.0, pill_w, AETheme.SUB_ROW_HEIGHT - 4.0, AETheme.BG_PROP_NAME_SELECTED)
-                draw_text(prop_name, lb.x + 76.0, sub_y + 5.0, size=10, color=AETheme.TEXT_PRIMARY if (has_kfs or prop_selected) else AETheme.TEXT_SECONDARY)
+                draw_text(prop_name, lb.x + layout.col2_x + 13.0, sub_y + 5.0, size=10, color=AETheme.TEXT_PRIMARY if (has_kfs or prop_selected) else AETheme.TEXT_SECONDARY)
 
                 if lb.w > 280.0:
                     _draw_value_fields(layer, prop_name, lb, sub_y, state)
@@ -596,6 +621,8 @@ def draw_timeline_callback(context: bpy.types.Context) -> None:
         region.height,
         settings.panel_height,
         settings.split_ratio,
+        settings.col_switch_w,
+        settings.col_num_w,
     )
     state = get_runtime_state()
     layers = collect_scene_layers(context, state.expanded_layers, state.selected_layers, state.visible_props)

@@ -15,6 +15,8 @@ class TimelineRuntimeState:
     is_scrubbing: bool = False
     is_panning: bool = False
     is_dragging_splitter: bool = False
+    drag_col: int = 0               # 1 / 2 while a header column line is dragged
+    drag_initial_col_w: float = 0.0
     is_resizing_height: bool = False
     is_dragging_keyframes: bool = False
     is_box_selecting: bool = False
@@ -86,6 +88,7 @@ class TimelineRuntimeState:
         self.is_scrubbing = False
         self.is_panning = False
         self.is_dragging_splitter = False
+        self.drag_col = 0
         self.splitter_grip = ""
         self.is_resizing_height = False
         self.is_dragging_keyframes = False

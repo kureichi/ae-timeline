@@ -251,7 +251,7 @@ class TestRotationSplit(unittest.TestCase):
         spec = km.PROP_SPECS["Y Rotation"]
         self.assertEqual(spec.indices, (1,))
         self.assertEqual(spec.data_path, "rotation_euler")
- 
+
 
 class TestHandleClamp(unittest.TestCase):
     def test_right_handle_stops_at_next_key(self) -> None:
