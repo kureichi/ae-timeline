@@ -33,10 +33,17 @@ class _KP:
         object.__setattr__(self, key, value)
 
 
+class _KPList(list):
+    def insert(self, frame, value, *args):  # mimics fcurve.keyframe_points.insert(frame, value)
+        kp = _KP(frame, value)
+        self.append(kp)
+        return kp
+
+
 class _FC:
     def __init__(self, data_path: str, index: int, points) -> None:
         self.data_path, self.array_index = data_path, index
-        self.keyframe_points = [_KP(*p) for p in points]
+        self.keyframe_points = _KPList(_KP(*p) for p in points)
 
     def update(self) -> None:
         self.keyframe_points.sort(key=lambda k: k.co.x)
@@ -199,18 +206,26 @@ class TestGraphEditorUx(unittest.TestCase):
         self.assertEqual(gm.constrain_handle_axis((10.0, 10.0), (50.0, 14.0)), (50.0, 10.0))  # horizontal
         self.assertEqual(gm.constrain_handle_axis((10.0, 10.0), (13.0, 60.0)), (10.0, 60.0))  # vertical
 
-    def test_vertical_zoom_keeps_pointer_value(self) -> None:
+    def test_manual_zoom_keeps_pointer_value(self) -> None:
         ch = gm.collect_graph_channels(self.scene, [("Cube", "Position")], self.selected, 0, 12, 10.0)
         base = gm.compute_graph_view(ch)
-        zoom, offset = gm.zoom_view_about(ch, base, 2.0, 0.25)
-        view = gm.resolve_view(ch, None, zoom, offset)
-        self.assertAlmostEqual(view.span, base.span / 2.0)
+        vmin, vmax = gm.zoom_manual_view(base, 2.0, 0.25)
+        self.assertAlmostEqual(vmax - vmin, base.span / 2.0)
         anchor = base.vmin + 0.25 * base.span
-        self.assertAlmostEqual((anchor - view.vmin) / view.span, 0.25)
-        self.assertEqual(gm.zoom_view_about(ch, base, 10_000.0, 0.5)[0], gm.GRAPH_ZOOM_MAX)
+        self.assertAlmostEqual((anchor - vmin) / (vmax - vmin), 0.25)
 
-    def test_locked_view_ignores_zoom(self) -> None:
-        view = gm.resolve_view([], (1.0, 3.0), 5.0, 9.0)
+    def test_manual_zoom_out_is_bounded(self) -> None:
+        base = gm.GraphView(0.0, 10.0)
+        vmin, vmax = gm.zoom_manual_view(base, 1e-9, 0.5, fit=base)
+        self.assertAlmostEqual(vmax - vmin, 10.0 * gm.GRAPH_MAX_SPAN_FACTOR)
+
+    def test_auto_height_ignores_manual_range(self) -> None:
+        ch = gm.collect_graph_channels(self.scene, [("Cube", "Position")], self.selected, 0, 12, 10.0)
+        self.assertEqual(gm.resolve_view(ch, None, None).span, gm.compute_graph_view(ch).span)
+        self.assertEqual(gm.resolve_view(ch, None, (5.0, 6.0)).span, 1.0)
+
+    def test_locked_view_wins_over_manual(self) -> None:
+        view = gm.resolve_view([], (1.0, 3.0), (5.0, 9.0))
         self.assertEqual((view.vmin, view.vmax), (1.0, 3.0))
 
     def test_shift_object_keyframes_moves_everything(self) -> None:
@@ -271,6 +286,37 @@ class TestScaleChain(unittest.TestCase):
 
     def test_zero_base_sets_all_equal(self) -> None:
         self.assertEqual(km.linked_scale_values((0.0, 40.0, 40.0), 0, 25.0), (25.0, 25.0, 25.0))
+
+
+class TestCurveKeyframe(unittest.TestCase):
+    def setUp(self) -> None:
+        self.obj = _Obj()
+        self.scene = NS(objects=NS(get=lambda name: self.obj if name == "Cube" else None))
+        self.channels = gm.collect_graph_channels(self.scene, [("Cube", "Position")], set())
+
+    def test_hit_curve_finds_line_and_frame(self) -> None:
+        # X channel runs 0 -> 4 over frames 1..9; ppf 10, value scale 10 px
+        to_x, to_y = (lambda f: f * 10.0), (lambda v: 100.0 + v * 10.0)
+        hit = gm.hit_curve(self.scene, self.channels, 50.0, 120.0, to_x, to_y, lambda x: x / 10.0)
+        self.assertIsNotNone(hit)
+        self.assertEqual(hit[0].index, 0)
+        self.assertEqual(hit[1], 5)
+
+    def test_hit_curve_misses_far_pointer(self) -> None:
+        to_x, to_y = (lambda f: f * 10.0), (lambda v: 100.0 + v * 10.0)
+        self.assertIsNone(gm.hit_curve(self.scene, self.channels, 50.0, 400.0, to_x, to_y, lambda x: x / 10.0))
+
+    def test_insert_key_keeps_curve_value_on_all_channels(self) -> None:
+        self.assertTrue(gm.insert_key_on_curve(self.scene, "Cube", "Position", 5))
+        fx, fy = self.obj.fcurves
+        self.assertEqual(len(fx.keyframe_points), 3)
+        self.assertEqual(len(fy.keyframe_points), 3)
+        new = [k for k in fx.keyframe_points if k.co.x == 5.0][0]
+        self.assertAlmostEqual(new.co.y, 2.0)
+
+    def test_insert_key_skips_existing_frame(self) -> None:
+        self.assertFalse(gm.insert_key_on_curve(self.scene, "Cube", "Position", 1))
+        self.assertEqual(len(self.obj.fcurves[0].keyframe_points), 2)
 
 
 class TestAntiAliasGeometry(unittest.TestCase):

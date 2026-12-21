@@ -10,7 +10,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Callable
 
-from .keyframe_model import PROP_SPECS, find_fcurve, object_fcurves
+from .keyframe_model import PROP_SPECS, find_fcurve, object_fcurves, property_fcurves
 
 GRAPH_MARGIN_PX = 18.0
 KEY_HIT_RADIUS = 7.0
@@ -151,44 +151,47 @@ def compute_graph_view(channels: list[GraphChannel]) -> GraphView:
     return GraphView(lo - pad, hi + pad)
 
 
-GRAPH_ZOOM_MIN = 0.05
-GRAPH_ZOOM_MAX = 40.0
+GRAPH_MIN_SPAN = 1e-3
+GRAPH_MAX_SPAN_FACTOR = 200.0
 
 
 def resolve_view(
     channels: list[GraphChannel],
     lock: tuple[float, float] | None,
-    zoom: float = 1.0,
-    offset: float = 0.0,
+    manual: tuple[float, float] | None = None,
 ) -> GraphView:
-    """Frozen view while dragging; otherwise the auto-fit view with the user's vertical zoom."""
+    """Value range shown by the graph.
+
+    ``lock`` freezes the view while dragging. Otherwise auto-height (``manual`` is None) fits every
+    shown key and curve sample; with auto-height off the user's own range (``manual``) is used.
+    """
     if lock:
         return GraphView(lock[0], lock[1])
-    base = compute_graph_view(channels)
-    if zoom == 1.0 and offset == 0.0:
-        return base
-    half = base.span / zoom * 0.5
-    center = (base.vmin + base.vmax) * 0.5 + offset
-    return GraphView(center - half, center + half)
+    if manual is not None:
+        return GraphView(manual[0], manual[1])
+    return compute_graph_view(channels)
 
 
-def zoom_view_about(
-    channels: list[GraphChannel],
+def zoom_manual_view(
     current: GraphView,
-    new_zoom: float,
+    factor: float,
     anchor_t: float,
+    fit: GraphView | None = None,
 ) -> tuple[float, float]:
-    """Vertical zoom that keeps the value under the pointer fixed.
+    """Ctrl+Scroll zoom of the value axis that keeps the value under the pointer fixed.
 
-    ``anchor_t`` is the pointer height inside the plot (0 = bottom, 1 = top).
-    Returns (zoom, offset) to store.
+    ``factor`` > 1 zooms in. ``anchor_t`` is the pointer height inside the plot (0 = bottom,
+    1 = top). ``fit`` (the auto-fit range) bounds how far the view can zoom out.
+    Returns the new (vmin, vmax).
     """
-    base = compute_graph_view(channels)
-    new_zoom = max(GRAPH_ZOOM_MIN, min(GRAPH_ZOOM_MAX, new_zoom))
-    anchor_value = current.vmin + anchor_t * current.span
-    new_span = base.span / new_zoom
-    new_center = anchor_value - anchor_t * new_span + new_span * 0.5
-    return new_zoom, new_center - (base.vmin + base.vmax) * 0.5
+    span = max(current.span, GRAPH_MIN_SPAN)
+    new_span = span / factor
+    if fit is not None:
+        new_span = min(new_span, max(fit.span, GRAPH_MIN_SPAN) * GRAPH_MAX_SPAN_FACTOR)
+    new_span = max(new_span, GRAPH_MIN_SPAN)
+    anchor_value = current.vmin + anchor_t * span
+    vmin = anchor_value - anchor_t * new_span
+    return vmin, vmin + new_span
 
 
 def nice_grid_values(vmin: float, vmax: float, target: int = 5) -> list[float]:
@@ -234,6 +237,67 @@ def hit_key(
             if d <= radius and (best is None or d < best[0]):
                 best = (d, ch, key)
     return (best[1], best[2]) if best else None
+
+
+CURVE_HIT_RADIUS = 6.0
+
+
+def hit_curve(
+    scene,
+    channels: list[GraphChannel],
+    mx: float,
+    my: float,
+    to_x: Callable[[float], float],
+    to_y: Callable[[float], float],
+    x_to_frame: Callable[[float], float],
+    radius: float = CURVE_HIT_RADIUS,
+) -> tuple[GraphChannel, int] | None:
+    """Closest graph line within ``radius`` pixels of the pointer: (channel, integer frame).
+
+    The curves are evaluated live (channels from hit-testing carry no samples). The frame is
+    the one under the pointer, rounded to a whole frame.
+    """
+    best: tuple[float, GraphChannel] | None = None
+    for ch in channels:
+        obj = scene.objects.get(ch.layer)
+        fc = find_fcurve(obj, ch.data_path, ch.index) if obj is not None else None
+        if fc is None or len(fc.keyframe_points) == 0:
+            continue
+        # Walk the pixels around the pointer so steep segments are caught too
+        dist = None
+        px = mx - radius
+        while px <= mx + radius:
+            f = x_to_frame(px)
+            d = math.hypot(px - mx, to_y(float(fc.evaluate(f)) * ch.scale) - my)
+            if dist is None or d < dist:
+                dist = d
+            px += 1.0
+        if dist is not None and dist <= radius and (best is None or dist < best[0]):
+            best = (dist, ch)
+    if best is None:
+        return None
+    return best[1], int(round(x_to_frame(mx)))
+
+
+def insert_key_on_curve(scene, layer: str, prop: str, frame: int) -> bool:
+    """Add a keyframe at ``frame`` on every channel of the property without changing its value.
+
+    Each channel is keyed with the value its own curve already has there, so the curve keeps its
+    shape. Returns False when nothing was added (no curve, or a key already exists at the frame).
+    """
+    obj = scene.objects.get(layer)
+    if obj is None:
+        return False
+    added = False
+    for fc in property_fcurves(obj, prop):
+        if len(fc.keyframe_points) == 0:
+            continue
+        if any(int(round(kp.co.x)) == frame for kp in fc.keyframe_points):
+            continue
+        fc.keyframe_points.insert(float(frame), float(fc.evaluate(float(frame))))
+        fc.update()
+        added = True
+    return added
 
 
 def hit_handle(
