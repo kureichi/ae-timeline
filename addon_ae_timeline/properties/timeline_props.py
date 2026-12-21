@@ -57,6 +57,20 @@ class AETimelineSceneSettings(bpy.types.PropertyGroup):
         min=0.22,
         max=0.65,
     )
+    col_switch_w: FloatProperty(
+        name="Switches Column Width",
+        description="Width of the eye / arrow column of the layer panel",
+        default=35.0,
+        min=35.0,
+        max=160.0,
+    )
+    col_num_w: FloatProperty(
+        name="Label Column Width",
+        description="Width of the label colour and # column of the layer panel",
+        default=28.0,
+        min=28.0,
+        max=160.0,
+    )
     pixels_per_frame: FloatProperty(
         name="Zoom (px/frame)",
         description="Horizontal zoom level in pixels per frame",

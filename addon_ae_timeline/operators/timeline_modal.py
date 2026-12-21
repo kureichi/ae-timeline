@@ -49,7 +49,7 @@ from ..core.state import get_runtime_state
 from ..core.time_math import clamp, frame_to_x, x_to_frame
 from ..properties.timeline_props import ensure_object_ae_range, sync_scene_layer_visibility
 from ..ui.gpu_primitives import measure_text_width
-from ..ui.layout import bar_hit_mode, compute_layout, cursor_for_zone, hit_test_zone, value_field_spans
+from ..ui.layout import bar_hit_mode, compute_layout, cursor_for_zone, hit_test_zone, value_field_layout
 from ..ui.renderer import draw_timeline_callback
 from ..ui.theme import AETheme
 
@@ -146,6 +146,8 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             region.height,
             settings.panel_height,
             settings.split_ratio,
+            settings.col_switch_w,
+            settings.col_num_w,
         )
         mx = float(event.mouse_region_x)
         my = float(event.mouse_region_y)
@@ -314,6 +316,23 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 state.is_panning = False
                 return {"RUNNING_MODAL"}
 
+        if state.drag_col:
+            if event.type == "MOUSEMOVE":
+                width = clamp(
+                    state.drag_initial_col_w + (mx - state.drag_start_x),
+                    AETheme.COL_SWITCH_WIDTH if state.drag_col == 1 else AETheme.COL_NUM_WIDTH,
+                    AETheme.COL_MAX_WIDTH,
+                )
+                if state.drag_col == 1:
+                    settings.col_switch_w = width
+                else:
+                    settings.col_num_w = width
+                _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+            if event.type == "LEFTMOUSE" and event.value == "RELEASE":
+                state.drag_col = 0
+                return {"RUNNING_MODAL"}
+
         if state.is_dragging_splitter:
             if event.type == "MOUSEMOVE":
                 ratio = state.drag_initial_split_ratio + (mx - state.drag_start_x) / max(1.0, float(region.width))
@@ -476,6 +495,12 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 state.splitter_grip = zone
                 state.drag_start_x = mx
                 state.drag_initial_split_ratio = settings.split_ratio
+                return {"RUNNING_MODAL"}
+
+            if zone in {"COL_DIVIDER_1", "COL_DIVIDER_2"}:
+                state.drag_col = 1 if zone == "COL_DIVIDER_1" else 2
+                state.drag_start_x = mx
+                state.drag_initial_col_w = settings.col_switch_w if state.drag_col == 1 else settings.col_num_w
                 return {"RUNNING_MODAL"}
 
             if zone == "GRAPH_TOGGLE":
@@ -694,9 +719,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         if values is None:
             return None
         texts = format_value_components(prop_name, values)
-        spans = value_field_spans(
-            texts, layout.layer_body.right - AETheme.VALUE_COL_WIDTH, lambda t: measure_text_width(t, 10)
-        )
+        _x0, spans = value_field_layout(texts, layout.layer_body.right, lambda t: measure_text_width(t, 10))
         for i, (x0, x1) in enumerate(spans):
             if x0 - 3.0 <= mx <= x1 + 3.0:
                 return i
@@ -1042,8 +1065,8 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                     context.scene.frame_set(next_frames[0])
                 return
 
-            # Stopwatch toggle (x: 54..70)
-            if 54.0 <= mx <= 70.0:
+            # Stopwatch toggle (just left of the Layer Name column start)
+            if layout.col2_x - 8.0 <= mx <= layout.col2_x + 7.0:
                 if kfs:
                     clear_property_keyframes(obj, prop_name)
                     state.selected_keyframes = {
@@ -1064,7 +1087,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 return
 
             # Property name / value area: select the property row (shift = toggle)
-            if mx > 70.0:
+            if mx > layout.col2_x + 7.0:
                 self._select_property(context, obj, prop_name, additive=event.shift)
                 return
 
@@ -1089,7 +1112,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
 
         # Layer Name cell (matches AE: clicking the Layer Name selects the layer)
         lb = layout.layer_body
-        name_cell_x = lb.x + 63.0
+        name_cell_x = lb.x + layout.col2_x
         name_cell_right = (lb.right - 98.0) if lb.w > 280.0 else (lb.right - 6.0)
         if name_cell_x <= mx <= name_cell_right:
             self._select_layer_object(context, obj, additive=event.shift)

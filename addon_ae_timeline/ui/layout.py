@@ -47,6 +47,10 @@ class TimelineLayout:
     footer_left: Rect
     footer_right: Rect
     zoom_slider: Rect
+    col_divider_1: Rect  # after the switches column (eye / arrow)
+    col_divider_2: Rect  # after the label colour / # column, i.e. before Layer Name
+    col1_x: float        # x of the first column line, relative to the layer panel's left edge
+    col2_x: float        # x of the second column line = where the Layer Name column starts
 
 
 def compute_layout(
@@ -54,6 +58,8 @@ def compute_layout(
     region_height: float,
     panel_height: float,
     split_ratio: float,
+    col_switch_w: float = AETheme.COL_SWITCH_WIDTH,
+    col_num_w: float = AETheme.COL_NUM_WIDTH,
 ) -> TimelineLayout:
     """Compute all AE Timeline panel rectangles for the current 3D Viewport region."""
     clamped_height = clamp(panel_height, 150.0, max(150.0, region_height - 40.0))
@@ -67,7 +73,13 @@ def compute_layout(
         AETheme.RESIZE_GRIP_HEIGHT,
     )
 
-    left_w = round(float(region_width) * clamped_split)
+    # Header columns the user can widen shift everything after them; the sidebar grows with them.
+    col1_w = clamp(col_switch_w, AETheme.COL_SWITCH_WIDTH, AETheme.COL_MAX_WIDTH)
+    col2_w = clamp(col_num_w, AETheme.COL_NUM_WIDTH, AETheme.COL_MAX_WIDTH)
+    col_extra = (col1_w - AETheme.COL_SWITCH_WIDTH) + (col2_w - AETheme.COL_NUM_WIDTH)
+    left_w = min(round(float(region_width) * clamped_split) + col_extra, max(60.0, float(region_width) - 60.0))
+    col1_x = col1_w
+    col2_x = col1_w + col2_w
     splitter_w = AETheme.SPLITTER_WIDTH
     right_x = left_w + splitter_w
     right_w = max(40.0, float(region_width) - right_x)
@@ -110,6 +122,10 @@ def compute_layout(
     else:
         column_divider = Rect(0.0, 0.0, 0.0, 0.0)
 
+    col_div_w = AETheme.COLUMN_DIVIDER_HIT_WIDTH
+    col_divider_1 = Rect(col1_x - col_div_w * 0.5, body_top_y, col_div_w, AETheme.LAYER_HEADER_HEIGHT)
+    col_divider_2 = Rect(col2_x - col_div_w * 0.5, body_top_y, col_div_w, AETheme.LAYER_HEADER_HEIGHT)
+
     # Footer
     footer_left = Rect(0.0, 0.0, left_w, AETheme.FOOTER_HEIGHT)
     footer_right = Rect(right_x, 0.0, right_w, AETheme.FOOTER_HEIGHT)
@@ -131,6 +147,10 @@ def compute_layout(
         footer_left=footer_left,
         footer_right=footer_right,
         zoom_slider=zoom_slider,
+        col_divider_1=col_divider_1,
+        col_divider_2=col_divider_2,
+        col1_x=col1_x,
+        col2_x=col2_x,
     )
 
 
@@ -148,6 +168,10 @@ def hit_test_zone(px: float, py: float, layout: TimelineLayout) -> str:
         return "SPLITTER"
     if layout.column_divider.w > 0.0 and layout.column_divider.contains(px, py):
         return "COLUMN_DIVIDER"
+    if layout.col_divider_1.contains(px, py):
+        return "COL_DIVIDER_1"
+    if layout.col_divider_2.contains(px, py):
+        return "COL_DIVIDER_2"
     if layout.work_area.contains(px, py):
         return "WORK_AREA"
     if layout.ruler.contains(px, py):
@@ -167,6 +191,8 @@ def hit_test_zone(px: float, py: float, layout: TimelineLayout) -> str:
 _ZONE_CURSORS: dict[str, str] = {
     "SPLITTER": "MOVE_X",
     "COLUMN_DIVIDER": "MOVE_X",
+    "COL_DIVIDER_1": "MOVE_X",
+    "COL_DIVIDER_2": "MOVE_X",
     "RESIZE_GRIP": "MOVE_Y",
 }
 
@@ -201,3 +227,21 @@ def value_field_spans(texts, x_start: float, measure) -> list[tuple[float, float
         spans.append((x, x + w))
         x += w + sep_w
     return spans
+
+
+def value_start_x(layer_right: float, total_w: float, chain_slot: float = 0.0) -> float:
+    """Left edge of a property's blue values.
+
+    They start just after the Layer Name / Parent divider (where AE shows them), and slide left
+    when the numbers would otherwise run past the sidebar edge.
+    """
+    divider_x = layer_right - AETheme.PARENT_COL_WIDTH - 3.0
+    return min(divider_x + 6.0 + chain_slot, layer_right - total_w - 6.0)
+
+
+def value_field_layout(texts, layer_right: float, measure, chain_slot: float = 0.0):
+    """(x_start, spans) of a property's value components inside the layer panel."""
+    base = value_field_spans(texts, 0.0, measure)
+    total_w = base[-1][1] if base else 0.0
+    x0 = value_start_x(layer_right, total_w, chain_slot)
+    return x0, value_field_spans(texts, x0, measure)

@@ -16,7 +16,14 @@ from addon_ae_timeline.core.time_math import (
     visible_frame_range,
     x_to_frame,
 )
-from addon_ae_timeline.ui.layout import bar_hit_mode, compute_layout, cursor_for_zone, hit_test_zone
+from addon_ae_timeline.ui.layout import (
+    bar_hit_mode,
+    compute_layout,
+    cursor_for_zone,
+    hit_test_zone,
+    value_field_layout,
+    value_start_x,
+)
 
 
 class TestTimeMath(unittest.TestCase):
@@ -119,6 +126,44 @@ class TestRuntimeState(unittest.TestCase):
         state.reset_interactions()
         self.assertEqual(state.splitter_grip, "")
         self.assertIn(("Cube", "Position"), state.selected_props)
+
+
+class TestResizableColumns(unittest.TestCase):
+    def test_default_column_lines(self) -> None:
+        layout = compute_layout(1200.0, 800.0, 300.0, 0.38)
+        self.assertEqual((layout.col1_x, layout.col2_x), (35.0, 63.0))
+
+    def test_every_header_line_has_a_drag_zone(self) -> None:
+        layout = compute_layout(1200.0, 800.0, 300.0, 0.38)
+        y = layout.layer_header.y + 5.0
+        self.assertEqual(hit_test_zone(layout.col1_x, y, layout), "COL_DIVIDER_1")
+        self.assertEqual(hit_test_zone(layout.col2_x, y, layout), "COL_DIVIDER_2")
+        self.assertEqual(hit_test_zone(layout.column_divider.x + 4.0, y, layout), "COLUMN_DIVIDER")
+        for zone in ("COL_DIVIDER_1", "COL_DIVIDER_2", "COLUMN_DIVIDER"):
+            self.assertEqual(cursor_for_zone(zone), "MOVE_X")
+
+    def test_widening_a_column_grows_the_sidebar_and_shifts_name(self) -> None:
+        base = compute_layout(1200.0, 800.0, 300.0, 0.38)
+        wide = compute_layout(1200.0, 800.0, 300.0, 0.38, 55.0, 28.0)
+        self.assertEqual(wide.col1_x, 55.0)
+        self.assertEqual(wide.col2_x, 83.0)
+        self.assertEqual(wide.layer_body.w, base.layer_body.w + 20.0)
+
+    def test_column_widths_never_shrink_below_default(self) -> None:
+        layout = compute_layout(1200.0, 800.0, 300.0, 0.38, 5.0, 5.0)
+        self.assertEqual((layout.col1_x, layout.col2_x), (35.0, 63.0))
+
+
+class TestValuePlacement(unittest.TestCase):
+    def test_values_start_after_the_divider(self) -> None:
+        self.assertEqual(value_start_x(460.0, 40.0), 460.0 - 95.0 + 6.0)
+
+    def test_long_values_slide_left_to_fit(self) -> None:
+        self.assertEqual(value_start_x(460.0, 120.0), 460.0 - 120.0 - 6.0)
+
+    def test_field_layout_spans_follow_start(self) -> None:
+        x0, spans = value_field_layout(["1", "22"], 460.0, lambda t: 6.0 * len(t))
+        self.assertEqual(spans[0][0], x0)
 
 
 if __name__ == "__main__":

@@ -87,5 +87,8 @@ class AETheme:
     SPLITTER_WIDTH: float = 4.0
     VALUE_COL_WIDTH: float = 135.0         # distance from sidebar right edge where blue values start
     PARENT_COL_WIDTH: float = 92.0         # "Parent & Link" column width (shown when left panel > 280px)
+    COL_SWITCH_WIDTH: float = 35.0   # default width of the switches column (eye / arrow)
+    COL_NUM_WIDTH: float = 28.0      # default width of the label colour / # column
+    COL_MAX_WIDTH: float = 160.0
     COLUMN_DIVIDER_HIT_WIDTH: float = 8.0  # grab zone of the small divider between Layer Name and Parent
     RESIZE_GRIP_HEIGHT: float = 5.0
