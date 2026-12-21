@@ -12,6 +12,7 @@ from ..core.graph_model import (
     box_anchor,
     build_drag_snapshot,
     collect_graph_channels,
+    compute_graph_view,
     constrain_handle_axis,
     finalize_graph_transform,
     handle_scales_time,
@@ -27,7 +28,7 @@ from ..core.graph_model import (
     set_key_handle,
     shown_properties,
     toggle_handle_break,
-    zoom_view_about,
+    zoom_manual_view,
 )
 from ..core.keyframe_model import (
     PROP_SPECS,
@@ -393,8 +394,9 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 return {"RUNNING_MODAL"}
 
             if event.type == "HOME" and settings.show_graph_editor:
-                state.graph_zoom_y = 1.0
-                state.graph_offset_y = 0.0
+                # Fit the value axis to the shown curves again
+                if not state.graph_auto_height:
+                    state.graph_manual_view = self._auto_fit_range(context, layout, settings)
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
@@ -426,7 +428,8 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 self._open_position_menu(context, menu_layer)
                 return {"RUNNING_MODAL"}
 
-        # AE Navigation: Alt + Scroll -> Zoom In/Out; Shift + Scroll -> Horizontal Scroll; Plain Scroll -> Vertical Scroll
+        # AE Navigation: Alt + Scroll -> Zoom In/Out; Shift + Scroll -> Horizontal Scroll; Plain Scroll -> Vertical Scroll;
+        # Ctrl + Scroll (graph editor, auto-height off) -> vertical value zoom
         if event.type in {"WHEELUPMOUSE", "WHEELDOWNMOUSE"}:
             direction = 1.0 if event.type == "WHEELUPMOUSE" else -1.0
 
@@ -441,16 +444,17 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
-            if event.shift and settings.show_graph_editor and zone == "TRACK_BODY":
-                # Graph editor: Shift + Scroll zooms the value axis vertically
-                g = self._graph_context(context, layout, settings)
-                if g.channels:
-                    factor = 1.15 if direction > 0 else (1.0 / 1.15)
-                    anchor_t = clamp((my - g.plot_y) / max(1.0, g.plot_h), 0.0, 1.0)
-                    state.graph_zoom_y, state.graph_offset_y = zoom_view_about(
-                        g.channels, g.view, state.graph_zoom_y * factor, anchor_t
-                    )
-                    _tag_redraw_view3d(context)
+            if event.ctrl and settings.show_graph_editor and zone == "TRACK_BODY":
+                # Graph editor: Ctrl + Scroll zooms the value axis, only with auto-height off
+                if not state.graph_auto_height:
+                    g = self._graph_context(context, layout, settings)
+                    if g.channels:
+                        factor = 1.15 if direction > 0 else (1.0 / 1.15)
+                        anchor_t = clamp((my - g.plot_y) / max(1.0, g.plot_h), 0.0, 1.0)
+                        state.graph_manual_view = zoom_manual_view(
+                            g.view, factor, anchor_t, compute_graph_view(g.channels)
+                        )
+                        _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
             if event.shift:
@@ -491,6 +495,11 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
+            if zone == "GRAPH_AUTO" and settings.show_graph_editor:
+                self._toggle_graph_auto_height(context, layout, settings)
+                _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+
             if zone in {"RULER", "WORK_AREA"}:
                 state.is_scrubbing = True
                 frame = max(0, int(round(x_to_frame(mx, layout.ruler.x, settings.scroll_x, settings.pixels_per_frame))))
@@ -528,7 +537,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             shown_properties(state.selected_props, state.selected_keyframes),
             state.selected_keyframes,
         )
-        view = resolve_view(channels, state.graph_view_lock, state.graph_zoom_y, state.graph_offset_y)
+        view = resolve_view(channels, state.graph_view_lock, None if state.graph_auto_height else state.graph_manual_view)
         plot_y, plot_h = plot_area(tb.y, tb.h)
         return SimpleNamespace(
             channels=channels,
@@ -657,6 +666,21 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         state.graph_handle_info = None
         state.graph_box_handle = ""
         state.graph_moved = False
+
+    def _auto_fit_range(self, context, layout, settings) -> tuple[float, float] | None:
+        """The auto-height value range of the graph as (vmin, vmax), or None without curves."""
+        g = self._graph_context(context, layout, settings)
+        if not g.channels:
+            return None
+        fit = compute_graph_view(g.channels)
+        return fit.vmin, fit.vmax
+
+    def _toggle_graph_auto_height(self, context, layout, settings) -> None:
+        """Switch auto-height; turning it off freezes the current range for manual zooming."""
+        state = get_runtime_state()
+        if state.graph_auto_height:
+            state.graph_manual_view = self._auto_fit_range(context, layout, settings)
+        state.graph_auto_height = not state.graph_auto_height
 
     def _graph_hover_cursor(self, context, layout, settings, mx: float, my: float) -> str:
         g = self._graph_context(context, layout, settings)
