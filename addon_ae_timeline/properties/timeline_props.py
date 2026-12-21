@@ -18,6 +18,11 @@ class AETimelineObjectSettings(bpy.types.PropertyGroup):
         description="AE-style layer visibility switch (eye icon)",
         default=True,
     )
+    link_scale: BoolProperty(
+        name="Link Scale",
+        description="Keep the three Scale values together: changing one changes the others (After Effects chain)",
+        default=True,
+    )
     separate_position: BoolProperty(
         name="Separate Dimensions",
         description="Show Position as independent X / Y / Z Position properties (After Effects)",

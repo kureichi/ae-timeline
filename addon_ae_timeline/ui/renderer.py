@@ -35,7 +35,9 @@ from .gpu_primitives import (
     draw_circle_filled,
     draw_diamond,
     draw_icon_eye,
+    draw_icon_chain,
     draw_icon_graph,
+    draw_icon_graph_auto_height,
     draw_icon_search,
     draw_icon_stopwatch,
     draw_line,
@@ -48,7 +50,15 @@ from .gpu_primitives import (
     draw_text,
     measure_text_width,
 )
-from .layout import Rect, TimelineLayout, compute_layout, value_field_layout, value_start_x
+from .layout import (
+    SCALE_CHAIN_SLOT,
+    Rect,
+    TimelineLayout,
+    compute_layout,
+    scale_chain_rect,
+    value_field_layout,
+    value_start_x,
+)
 from .theme import AETheme
 
 
@@ -184,7 +194,8 @@ def _value_origin(layer: LayerItem, prop_name: str, lb: Rect) -> float:
     if values is None:
         return value_start_x(lb.right, measure_text_width("0.0, 0.0, 0.0", 10))
     texts = format_value_components(prop_name, values)
-    return value_field_layout(texts, lb.right, lambda t: measure_text_width(t, 10))[0]
+    slot = SCALE_CHAIN_SLOT if prop_name == "Scale" else 0.0
+    return value_field_layout(texts, lb.right, lambda t: measure_text_width(t, 10), slot)[0]
 
 
 def _draw_value_fields(layer: LayerItem, prop_name: str, lb: Rect, sub_y: float, state) -> None:
@@ -197,7 +208,11 @@ def _draw_value_fields(layer: LayerItem, prop_name: str, lb: Rect, sub_y: float,
         return
 
     texts = format_value_components(prop_name, values)
-    x0, spans = value_field_layout(texts, lb.right, lambda t: measure_text_width(t, 10))
+    slot = SCALE_CHAIN_SLOT if prop_name == "Scale" else 0.0
+    x0, spans = value_field_layout(texts, lb.right, lambda t: measure_text_width(t, 10), slot)
+    if prop_name == "Scale":
+        chain = scale_chain_rect(x0, sub_y, AETheme.SUB_ROW_HEIGHT)
+        draw_icon_chain(chain.x + chain.w * 0.5, chain.y + chain.h * 0.5, layer.link_scale)
     for i, (text, (fx0, fx1)) in enumerate(zip(texts, spans)):
         target = (layer.name, prop_name, i)
         if state.editing_value == target:
@@ -395,6 +410,14 @@ def _draw_footer(layout: TimelineLayout, settings) -> None:
 
     draw_text("Toggle Switches / Modes", fl.x + 12.0, fl.y + 6.0, size=10, color=AETheme.TEXT_SECONDARY)
 
+    # Graph editor: auto-height toggle below the graph
+    ab = layout.graph_auto_btn
+    if settings.show_graph_editor and ab.w > 0.0:
+        auto_on = get_runtime_state().graph_auto_height
+        draw_rect(ab.x, ab.y, ab.w, ab.h, AETheme.BTN_ACTIVE if auto_on else AETheme.BTN_BG)
+        draw_rect_outline(ab.x, ab.y, ab.w, ab.h, AETheme.BORDER_SUBTLE)
+        draw_icon_graph_auto_height(ab.x + ab.w * 0.5, ab.y + ab.h * 0.5, auto_on)
+
     # AE-style zoom slider on the right footer
     zs = layout.zoom_slider
     cy = zs.y + zs.h * 0.5
@@ -506,7 +529,7 @@ def _draw_graph_editor(context: bpy.types.Context, layout: TimelineLayout, setti
         gpu.state.scissor_test_set(False)
         return
 
-    view = resolve_view(channels, state.graph_view_lock, state.graph_zoom_y, state.graph_offset_y)
+    view = resolve_view(channels, state.graph_view_lock, None if state.graph_auto_height else state.graph_manual_view)
     plot_y, plot_h = plot_area(tb.y, tb.h)
 
     def to_x(frame: float) -> float:

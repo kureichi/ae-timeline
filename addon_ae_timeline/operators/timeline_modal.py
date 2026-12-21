@@ -12,13 +12,16 @@ from ..core.graph_model import (
     box_anchor,
     build_drag_snapshot,
     collect_graph_channels,
+    compute_graph_view,
     constrain_handle_axis,
     finalize_graph_transform,
     handle_scales_time,
     handle_scales_value,
     hit_box_handle,
+    hit_curve,
     hit_handle,
     hit_key,
+    insert_key_on_curve,
     plot_area,
     point_in_box,
     resolve_view,
@@ -27,7 +30,7 @@ from ..core.graph_model import (
     set_key_handle,
     shown_properties,
     toggle_handle_break,
-    zoom_view_about,
+    zoom_manual_view,
 )
 from ..core.keyframe_model import (
     PROP_SPECS,
@@ -39,6 +42,7 @@ from ..core.keyframe_model import (
     get_property_keyframes,
     get_property_values,
     insert_property_keyframe,
+    linked_scale_values,
     move_property_keyframe,
     set_easy_ease,
     set_property_value,
@@ -49,7 +53,15 @@ from ..core.state import get_runtime_state
 from ..core.time_math import clamp, frame_to_x, x_to_frame
 from ..properties.timeline_props import ensure_object_ae_range, sync_scene_layer_visibility
 from ..ui.gpu_primitives import measure_text_width
-from ..ui.layout import bar_hit_mode, compute_layout, cursor_for_zone, hit_test_zone, value_field_layout
+from ..ui.layout import (
+    bar_hit_mode,
+    compute_layout,
+    cursor_for_zone,
+    hit_test_zone,
+    SCALE_CHAIN_SLOT,
+    scale_chain_rect,
+    value_field_layout,
+)
 from ..ui.renderer import draw_timeline_callback
 from ..ui.theme import AETheme
 
@@ -60,6 +72,7 @@ _MOUSE_EVENT_TYPES = {
     "WHEELUPMOUSE", "WHEELDOWNMOUSE", "WHEELINMOUSE", "WHEELOUTMOUSE",
     "TRACKPADPAN", "TRACKPADZOOM", "MOUSEROTATE", "WINDOW_DEACTIVATE",
 }
+_CTRL_KEY_TYPES = {"LEFT_CTRL", "RIGHT_CTRL"}
 _VALUE_EDIT_CHARS = "0123456789.,-+"
 
 _AE_PROP_SHORTCUTS: dict[str, str] = {
@@ -216,7 +229,9 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 if state.value_moved and obj is not None:
                     multiplier = 10.0 if event.shift else (0.1 if event.ctrl else 1.0)
                     step = PROP_SPECS[prop_name].step * multiplier
-                    self._apply_value(context, obj, prop_name, comp, state.value_start + dx * step)
+                    self._apply_value(
+                        context, obj, prop_name, comp, state.value_start + dx * step, state.value_start_all
+                    )
                     _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
             if event.type == "LEFTMOUSE" and event.value == "RELEASE":
@@ -367,7 +382,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 _tag_redraw_view3d(context)
             return {"PASS_THROUGH"}
 
-        if event.type == "MOUSEMOVE":
+        if event.type == "MOUSEMOVE" or event.type in _CTRL_KEY_TYPES:
             prev_zone = state.hovered_zone
             prev_layer = state.hovered_layer_name
             state.hovered_zone = zone
@@ -390,11 +405,14 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 context,
                 "SCROLL_X"
                 if hovered_value is not None
-                else self._hover_cursor_kind(context, zone, state.hovered_layer_name, hovered_prop, layout, settings, mx, my),
+                else self._hover_cursor_kind(
+                    context, zone, state.hovered_layer_name, hovered_prop, layout, settings, mx, my, event.ctrl
+                ),
             )
             if state.hovered_zone != prev_zone or state.hovered_layer_name != prev_layer:
                 _tag_redraw_view3d(context)
-            return {"RUNNING_MODAL"}
+            # Ctrl presses only refresh the cursor; the key itself still reaches Blender
+            return {"RUNNING_MODAL"} if event.type == "MOUSEMOVE" else {"PASS_THROUGH"}
 
         # AE Keyboard Shortcuts while cursor is inside the AE Timeline panel
         if event.value == "PRESS" and not event.ctrl and not event.alt:
@@ -404,8 +422,9 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 return {"RUNNING_MODAL"}
 
             if event.type == "HOME" and settings.show_graph_editor:
-                state.graph_zoom_y = 1.0
-                state.graph_offset_y = 0.0
+                # Fit the value axis to the shown curves again
+                if not state.graph_auto_height:
+                    state.graph_manual_view = self._auto_fit_range(context, layout, settings)
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
@@ -430,6 +449,26 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
+        # Graph editor: Ctrl + Right Click on a graph line adds a keyframe there
+        if (
+            event.type == "RIGHTMOUSE"
+            and event.value == "PRESS"
+            and event.ctrl
+            and zone == "TRACK_BODY"
+            and settings.show_graph_editor
+        ):
+            g = self._graph_context(context, layout, settings)
+            hit = self._curve_under_pointer(context, g, layout, settings, mx, my)
+            if hit is not None:
+                channel, frame = hit
+                frame = max(0, frame)
+                insert_key_on_curve(scene, channel.layer, channel.prop, frame)
+                state.selected_props.add((channel.layer, channel.prop))
+                state.selected_keyframes = {(channel.layer, channel.prop, frame)}
+                self._undo_push("AE Timeline: Add Keyframe")
+                _tag_redraw_view3d(context)
+            return {"RUNNING_MODAL"}
+
         # Right click on a Position row: context menu with "Separate Dimensions"
         if event.type == "RIGHTMOUSE" and event.value == "PRESS" and zone == "LAYER_BODY":
             menu_layer, menu_prop = self._row_at_y(context, layout.layer_body.top, my, settings.scroll_y)
@@ -437,7 +476,8 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 self._open_position_menu(context, menu_layer)
                 return {"RUNNING_MODAL"}
 
-        # AE Navigation: Alt + Scroll -> Zoom In/Out; Shift + Scroll -> Horizontal Scroll; Plain Scroll -> Vertical Scroll
+        # AE Navigation: Alt + Scroll -> Zoom In/Out; Shift + Scroll -> Horizontal Scroll; Plain Scroll -> Vertical Scroll;
+        # Ctrl + Scroll (graph editor, auto-height off) -> vertical value zoom
         if event.type in {"WHEELUPMOUSE", "WHEELDOWNMOUSE"}:
             direction = 1.0 if event.type == "WHEELUPMOUSE" else -1.0
 
@@ -452,16 +492,17 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
-            if event.shift and settings.show_graph_editor and zone == "TRACK_BODY":
-                # Graph editor: Shift + Scroll zooms the value axis vertically
-                g = self._graph_context(context, layout, settings)
-                if g.channels:
-                    factor = 1.15 if direction > 0 else (1.0 / 1.15)
-                    anchor_t = clamp((my - g.plot_y) / max(1.0, g.plot_h), 0.0, 1.0)
-                    state.graph_zoom_y, state.graph_offset_y = zoom_view_about(
-                        g.channels, g.view, state.graph_zoom_y * factor, anchor_t
-                    )
-                    _tag_redraw_view3d(context)
+            if event.ctrl and settings.show_graph_editor and zone == "TRACK_BODY":
+                # Graph editor: Ctrl + Scroll zooms the value axis, only with auto-height off
+                if not state.graph_auto_height:
+                    g = self._graph_context(context, layout, settings)
+                    if g.channels:
+                        factor = 1.15 if direction > 0 else (1.0 / 1.15)
+                        anchor_t = clamp((my - g.plot_y) / max(1.0, g.plot_h), 0.0, 1.0)
+                        state.graph_manual_view = zoom_manual_view(
+                            g.view, factor, anchor_t, compute_graph_view(g.channels)
+                        )
+                        _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
             if event.shift:
@@ -508,6 +549,11 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
+            if zone == "GRAPH_AUTO" and settings.show_graph_editor:
+                self._toggle_graph_auto_height(context, layout, settings)
+                _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+
             if zone in {"RULER", "WORK_AREA"}:
                 state.is_scrubbing = True
                 frame = max(0, int(round(x_to_frame(mx, layout.ruler.x, settings.scroll_x, settings.pixels_per_frame))))
@@ -545,7 +591,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             shown_properties(state.selected_props, state.selected_keyframes),
             state.selected_keyframes,
         )
-        view = resolve_view(channels, state.graph_view_lock, state.graph_zoom_y, state.graph_offset_y)
+        view = resolve_view(channels, state.graph_view_lock, None if state.graph_auto_height else state.graph_manual_view)
         plot_y, plot_h = plot_area(tb.y, tb.h)
         return SimpleNamespace(
             channels=channels,
@@ -675,8 +721,35 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         state.graph_box_handle = ""
         state.graph_moved = False
 
-    def _graph_hover_cursor(self, context, layout, settings, mx: float, my: float) -> str:
+    def _curve_under_pointer(self, context, g, layout, settings, mx: float, my: float):
+        """(channel, frame) of a graph line under the pointer, ignoring spots on a keyframe."""
+        if not g.channels or hit_key(g.channels, mx, my, g.to_x, g.to_y) is not None:
+            return None
+        tb = layout.track_body
+        return hit_curve(
+            context.scene, g.channels, mx, my, g.to_x, g.to_y,
+            lambda px: x_to_frame(px, tb.x, settings.scroll_x, settings.pixels_per_frame),
+        )
+
+    def _auto_fit_range(self, context, layout, settings) -> tuple[float, float] | None:
+        """The auto-height value range of the graph as (vmin, vmax), or None without curves."""
         g = self._graph_context(context, layout, settings)
+        if not g.channels:
+            return None
+        fit = compute_graph_view(g.channels)
+        return fit.vmin, fit.vmax
+
+    def _toggle_graph_auto_height(self, context, layout, settings) -> None:
+        """Switch auto-height; turning it off freezes the current range for manual zooming."""
+        state = get_runtime_state()
+        if state.graph_auto_height:
+            state.graph_manual_view = self._auto_fit_range(context, layout, settings)
+        state.graph_auto_height = not state.graph_auto_height
+
+    def _graph_hover_cursor(self, context, layout, settings, mx: float, my: float, ctrl: bool = False) -> str:
+        g = self._graph_context(context, layout, settings)
+        if ctrl and self._curve_under_pointer(context, g, layout, settings, mx, my) is not None:
+            return "COPY"  # arrow with a plus: a click adds a keyframe here
         box = screen_box(selected_screen_points(g.channels, g.to_x, g.to_y))
         if box is None:
             return ""
@@ -719,7 +792,8 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         if values is None:
             return None
         texts = format_value_components(prop_name, values)
-        _x0, spans = value_field_layout(texts, layout.layer_body.right, lambda t: measure_text_width(t, 10))
+        slot = SCALE_CHAIN_SLOT if prop_name == "Scale" else 0.0
+        _x0, spans = value_field_layout(texts, layout.layer_body.right, lambda t: measure_text_width(t, 10), slot)
         for i, (x0, x1) in enumerate(spans):
             if x0 - 3.0 <= mx <= x1 + 3.0:
                 return i
@@ -732,9 +806,18 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         prop_name: str,
         comp: int,
         value: float,
+        base: tuple[float, ...] | None = None,
     ) -> None:
-        """Write a property value; with the stopwatch on, also key it at the current frame."""
-        if not set_property_value(obj, prop_name, comp, value):
+        """Write a property value; with the stopwatch on, also key it at the current frame.
+
+        With the Scale chain on, the other components follow ``base`` (the values before the edit
+        started) so scrubbing keeps their ratio.
+        """
+        if prop_name == "Scale" and obj.ae_timeline.link_scale:
+            start = base if base else get_property_values(obj, prop_name)
+            for i, v in enumerate(linked_scale_values(start, comp, value)):
+                set_property_value(obj, prop_name, i, v)
+        elif not set_property_value(obj, prop_name, comp, value):
             return
         if get_property_keyframes(obj, prop_name):
             insert_property_keyframe(obj, prop_name, int(context.scene.frame_current))
@@ -779,11 +862,12 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         settings,
         mx: float,
         my: float,
+        ctrl: bool = False,
     ) -> str:
         """Cursor for the hovered spot: resize arrows on grips and on layer bar edges."""
         kind = cursor_for_zone(zone)
         if not kind and zone == "TRACK_BODY" and settings.show_graph_editor:
-            return self._graph_hover_cursor(context, layout, settings, mx, my)
+            return self._graph_hover_cursor(context, layout, settings, mx, my, ctrl)
         if kind or zone != "TRACK_BODY" or layer_name is None or prop_name is not None:
             return kind
         obj = context.scene.objects.get(layer_name)
@@ -1076,13 +1160,26 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                     insert_property_keyframe(obj, prop_name, current_frame)
                 return
 
+            # Scale chain toggle (left of the values)
+            if prop_name == "Scale" and layout.layer_body.w > 280.0:
+                texts = format_value_components(prop_name, get_property_values(obj, prop_name))
+                chain_x0, _spans = value_field_layout(
+                    texts, layout.layer_body.right, lambda t: measure_text_width(t, 10), SCALE_CHAIN_SLOT
+                )
+                chain = scale_chain_rect(chain_x0, 0.0, AETheme.SUB_ROW_HEIGHT)
+                if chain.x <= mx <= chain.right:
+                    obj.ae_timeline.link_scale = not obj.ae_timeline.link_scale
+                    self._undo_push("AE Timeline: Toggle Scale Link")
+                    return
+
             # Blue value number: drag to scrub, click to type
             comp = self._value_field_at(obj, prop_name, mx, layout)
             if comp is not None:
                 state.is_dragging_value = True
                 state.value_target = (layer_name, prop_name, comp)
                 state.value_start_x = mx
-                state.value_start = get_property_values(obj, prop_name)[comp]
+                state.value_start_all = get_property_values(obj, prop_name)
+                state.value_start = state.value_start_all[comp]
                 state.value_moved = False
                 return
 

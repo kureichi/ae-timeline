@@ -186,6 +186,21 @@ def get_property_values(obj: "bpy.types.Object", prop_name: str) -> tuple[float,
     return tuple(float(vec[i]) * spec.scale for i in spec.indices)
 
 
+def linked_scale_values(base: tuple[float, ...], comp: int, new_value: float) -> tuple[float, ...]:
+    """Scale chain on: resize every component by the same factor as the edited one.
+
+    ``base`` are the displayed values before the edit. When the edited component was 0 the ratio
+    is undefined, so all components simply take the new value.
+    """
+    old = base[comp]
+    if abs(old) < 1e-9:
+        return tuple(new_value for _ in base)
+    factor = new_value / old
+    out = [v * factor for v in base]
+    out[comp] = new_value
+    return tuple(out)
+
+
 def set_property_value(obj: "bpy.types.Object", prop_name: str, comp: int, display_value: float) -> bool:
     """Set one displayed component of a property (clamped to the property's range)."""
     spec = PROP_SPECS.get(prop_name)

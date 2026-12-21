@@ -256,6 +256,34 @@ def draw_icon_graph(cx: float, cy: float, active: bool) -> None:
     draw_rect(cx + 5.5, cy + 3.5, 3.0, 3.0, col)
 
 
+def draw_icon_chain(cx: float, cy: float, linked: bool) -> None:
+    """Scale chain toggle: two interlocked links when linked, two separate ones when not."""
+    col = (0.290, 0.639, 1.0, 1.0) if linked else (0.62, 0.62, 0.62, 1.0)
+    overlap = 2.0 if linked else -1.5
+    h = 2.6
+    # left link
+    l0, l1 = cx - 6.5, cx + overlap
+    draw_polyline(((l0, cy - h), (l1, cy - h), (l1, cy + h), (l0, cy + h), (l0, cy - h)), col, width=1.4)
+    # right link
+    r0, r1 = cx - overlap, cx + 6.5
+    draw_polyline(((r0, cy - h), (r1, cy - h), (r1, cy + h), (r0, cy + h), (r0, cy - h)), col, width=1.4)
+
+
+def draw_icon_graph_auto_height(cx: float, cy: float, active: bool) -> None:
+    """AE auto-height icon: a magnifying glass with up/down arrows on its left."""
+    col = (0.290, 0.639, 1.0, 1.0) if active else (0.76, 0.76, 0.76, 1.0)
+    # Magnifier on the right
+    mx_, my_ = cx + 4.5, cy + 1.5
+    ring = [(mx_ + math.cos(2.0 * math.pi * i / 12) * 3.8, my_ + math.sin(2.0 * math.pi * i / 12) * 3.8) for i in range(13)]
+    draw_polyline(ring, col, width=1.3)
+    draw_line(mx_ + 2.6, my_ - 2.6, mx_ + 5.6, my_ - 5.6, col, width=1.6)
+    # Up and down arrows on the left
+    ax = cx - 6.5
+    draw_line(ax, cy - 5.5, ax, cy + 5.5, col, width=1.2)
+    draw_poly_filled(((ax - 2.6, cy + 2.6), (ax + 2.6, cy + 2.6), (ax, cy + 6.2)), col)
+    draw_poly_filled(((ax - 2.6, cy - 2.6), (ax + 2.6, cy - 2.6), (ax, cy - 6.2)), col)
+
+
 def draw_icon_search(cx: float, cy: float, color: RGBA) -> None:
     """Draw a magnifying glass icon."""
     pts = []

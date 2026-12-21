@@ -51,6 +51,7 @@ class LayerItem:
     keyframes: dict[str, list[KeyframeMarker]] = field(default_factory=dict)
     values: dict[str, tuple[float, ...]] = field(default_factory=dict)  # displayed (scaled) values
     separate_position: bool = False
+    link_scale: bool = True
 
 
 def _label_color_for_type(obj_type: str) -> tuple[float, float, float, float]:
@@ -118,6 +119,7 @@ def collect_scene_layers(
                 keyframes=get_all_layer_keyframes(obj),
                 values=values,
                 separate_position=separate,
+                link_scale=bool(ae.link_scale),
             )
         )
     return layers

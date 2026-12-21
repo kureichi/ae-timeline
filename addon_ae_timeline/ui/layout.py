@@ -53,6 +53,9 @@ class TimelineLayout:
     col2_x: float        # x of the second column line = where the Layer Name column starts
 
 
+    graph_auto_btn: Rect
+
+
 def compute_layout(
     region_width: float,
     region_height: float,
@@ -131,6 +134,11 @@ def compute_layout(
     footer_right = Rect(right_x, 0.0, right_w, AETheme.FOOTER_HEIGHT)
     zoom_w = min(130.0, max(60.0, right_w * 0.25))
     zoom_slider = Rect(right_x + 12.0, 3.0, zoom_w, AETheme.FOOTER_HEIGHT - 6.0)
+    # Auto-height toggle of the graph editor (magnifier with up/down arrows), right of the zoom slider
+    auto_btn_w = 34.0
+    graph_auto_btn = Rect(zoom_slider.right + 14.0, 2.0, auto_btn_w, AETheme.FOOTER_HEIGHT - 4.0)
+    if graph_auto_btn.right > right_x + right_w - 4.0:
+        graph_auto_btn = Rect(0.0, 0.0, 0.0, 0.0)
 
     return TimelineLayout(
         panel=panel,
@@ -151,6 +159,9 @@ def compute_layout(
         col_divider_2=col_divider_2,
         col1_x=col1_x,
         col2_x=col2_x,
+
+
+        graph_auto_btn=graph_auto_btn,
     )
 
 
@@ -182,6 +193,8 @@ def hit_test_zone(px: float, py: float, layout: TimelineLayout) -> str:
         return "LAYER_BODY"
     if layout.track_body.contains(px, py):
         return "TRACK_BODY"
+    if layout.graph_auto_btn.w > 0.0 and layout.graph_auto_btn.contains(px, py):
+        return "GRAPH_AUTO"
     if layout.footer_left.contains(px, py) or layout.footer_right.contains(px, py):
         return "FOOTER"
     return "PANEL"
@@ -245,3 +258,12 @@ def value_field_layout(texts, layer_right: float, measure, chain_slot: float = 0
     total_w = base[-1][1] if base else 0.0
     x0 = value_start_x(layer_right, total_w, chain_slot)
     return x0, value_field_spans(texts, x0, measure)
+
+
+SCALE_CHAIN_SLOT = 19.0  # room taken by the Scale chain toggle in front of the values
+
+
+def scale_chain_rect(value_x: float, sub_y: float, row_h: float) -> Rect:
+    """Hit/draw box of the Scale chain toggle, just left of the first value number."""
+    size = 14.0
+    return Rect(value_x - size - 5.0, sub_y + (row_h - size) * 0.5, size, size)
