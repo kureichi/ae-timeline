@@ -10,7 +10,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Callable
 
-from .keyframe_model import PROP_SPECS, find_fcurve, object_fcurves
+from .keyframe_model import PROP_SPECS, find_fcurve, object_fcurves, property_fcurves
 
 GRAPH_MARGIN_PX = 18.0
 KEY_HIT_RADIUS = 7.0
@@ -237,6 +237,67 @@ def hit_key(
             if d <= radius and (best is None or d < best[0]):
                 best = (d, ch, key)
     return (best[1], best[2]) if best else None
+
+
+CURVE_HIT_RADIUS = 6.0
+
+
+def hit_curve(
+    scene,
+    channels: list[GraphChannel],
+    mx: float,
+    my: float,
+    to_x: Callable[[float], float],
+    to_y: Callable[[float], float],
+    x_to_frame: Callable[[float], float],
+    radius: float = CURVE_HIT_RADIUS,
+) -> tuple[GraphChannel, int] | None:
+    """Closest graph line within ``radius`` pixels of the pointer: (channel, integer frame).
+
+    The curves are evaluated live (channels from hit-testing carry no samples). The frame is
+    the one under the pointer, rounded to a whole frame.
+    """
+    best: tuple[float, GraphChannel] | None = None
+    for ch in channels:
+        obj = scene.objects.get(ch.layer)
+        fc = find_fcurve(obj, ch.data_path, ch.index) if obj is not None else None
+        if fc is None or len(fc.keyframe_points) == 0:
+            continue
+        # Walk the pixels around the pointer so steep segments are caught too
+        dist = None
+        px = mx - radius
+        while px <= mx + radius:
+            f = x_to_frame(px)
+            d = math.hypot(px - mx, to_y(float(fc.evaluate(f)) * ch.scale) - my)
+            if dist is None or d < dist:
+                dist = d
+            px += 1.0
+        if dist is not None and dist <= radius and (best is None or dist < best[0]):
+            best = (dist, ch)
+    if best is None:
+        return None
+    return best[1], int(round(x_to_frame(mx)))
+
+
+def insert_key_on_curve(scene, layer: str, prop: str, frame: int) -> bool:
+    """Add a keyframe at ``frame`` on every channel of the property without changing its value.
+
+    Each channel is keyed with the value its own curve already has there, so the curve keeps its
+    shape. Returns False when nothing was added (no curve, or a key already exists at the frame).
+    """
+    obj = scene.objects.get(layer)
+    if obj is None:
+        return False
+    added = False
+    for fc in property_fcurves(obj, prop):
+        if len(fc.keyframe_points) == 0:
+            continue
+        if any(int(round(kp.co.x)) == frame for kp in fc.keyframe_points):
+            continue
+        fc.keyframe_points.insert(float(frame), float(fc.evaluate(float(frame))))
+        fc.update()
+        added = True
+    return added
 
 
 def hit_handle(

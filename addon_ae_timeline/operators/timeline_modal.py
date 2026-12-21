@@ -18,8 +18,10 @@ from ..core.graph_model import (
     handle_scales_time,
     handle_scales_value,
     hit_box_handle,
+    hit_curve,
     hit_handle,
     hit_key,
+    insert_key_on_curve,
     plot_area,
     point_in_box,
     resolve_view,
@@ -61,6 +63,7 @@ _MOUSE_EVENT_TYPES = {
     "WHEELUPMOUSE", "WHEELDOWNMOUSE", "WHEELINMOUSE", "WHEELOUTMOUSE",
     "TRACKPADPAN", "TRACKPADZOOM", "MOUSEROTATE", "WINDOW_DEACTIVATE",
 }
+_CTRL_KEY_TYPES = {"LEFT_CTRL", "RIGHT_CTRL"}
 _CURSOR_EVENT_TYPES = {"MOUSEMOVE", "INBETWEEN_MOUSEMOVE"}
 _VALUE_EDIT_CHARS = "0123456789.,-+"
 
@@ -357,7 +360,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 _tag_redraw_view3d(context)
             return {"PASS_THROUGH"}
 
-        if event.type == "MOUSEMOVE":
+        if event.type == "MOUSEMOVE" or event.type in _CTRL_KEY_TYPES:
             prev_zone = state.hovered_zone
             prev_layer = state.hovered_layer_name
             state.hovered_zone = zone
@@ -380,11 +383,14 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 context,
                 "SCROLL_X"
                 if hovered_value is not None
-                else self._hover_cursor_kind(context, zone, state.hovered_layer_name, hovered_prop, layout, settings, mx, my),
+                else self._hover_cursor_kind(
+                    context, zone, state.hovered_layer_name, hovered_prop, layout, settings, mx, my, event.ctrl
+                ),
             )
             if state.hovered_zone != prev_zone or state.hovered_layer_name != prev_layer:
                 _tag_redraw_view3d(context)
-            return {"RUNNING_MODAL"}
+            # Ctrl presses only refresh the cursor; the key itself still reaches Blender
+            return {"RUNNING_MODAL"} if event.type == "MOUSEMOVE" else {"PASS_THROUGH"}
 
         # AE Keyboard Shortcuts while cursor is inside the AE Timeline panel
         if event.value == "PRESS" and not event.ctrl and not event.alt:
@@ -420,6 +426,26 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 self._delete_selected_keyframes(context)
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
+
+        # Graph editor: Ctrl + Left Click on a graph line adds a keyframe there
+        if (
+            event.type == "LEFTMOUSE"
+            and event.value == "PRESS"
+            and event.ctrl
+            and zone == "TRACK_BODY"
+            and settings.show_graph_editor
+        ):
+            g = self._graph_context(context, layout, settings)
+            hit = self._curve_under_pointer(context, g, layout, settings, mx, my)
+            if hit is not None:
+                channel, frame = hit
+                frame = max(0, frame)
+                insert_key_on_curve(scene, channel.layer, channel.prop, frame)
+                state.selected_props.add((channel.layer, channel.prop))
+                state.selected_keyframes = {(channel.layer, channel.prop, frame)}
+                self._undo_push("AE Timeline: Add Keyframe")
+                _tag_redraw_view3d(context)
+            return {"RUNNING_MODAL"}
 
         # Right click on a Position row: context menu with "Separate Dimensions"
         if event.type == "RIGHTMOUSE" and event.value == "PRESS" and zone == "LAYER_BODY":
@@ -667,6 +693,16 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         state.graph_box_handle = ""
         state.graph_moved = False
 
+    def _curve_under_pointer(self, context, g, layout, settings, mx: float, my: float):
+        """(channel, frame) of a graph line under the pointer, ignoring spots on a keyframe."""
+        if not g.channels or hit_key(g.channels, mx, my, g.to_x, g.to_y) is not None:
+            return None
+        tb = layout.track_body
+        return hit_curve(
+            context.scene, g.channels, mx, my, g.to_x, g.to_y,
+            lambda px: x_to_frame(px, tb.x, settings.scroll_x, settings.pixels_per_frame),
+        )
+        
     def _auto_fit_range(self, context, layout, settings) -> tuple[float, float] | None:
         """The auto-height value range of the graph as (vmin, vmax), or None without curves."""
         g = self._graph_context(context, layout, settings)
@@ -684,6 +720,22 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
 
     def _graph_hover_cursor(self, context, layout, settings, mx: float, my: float) -> str:
         g = self._graph_context(context, layout, settings)
+        if not g.channels:
+            return None
+        fit = compute_graph_view(g.channels)
+        return fit.vmin, fit.vmax
+
+    def _toggle_graph_auto_height(self, context, layout, settings) -> None:
+        """Switch auto-height; turning it off freezes the current range for manual zooming."""
+        state = get_runtime_state()
+        if state.graph_auto_height:
+            state.graph_manual_view = self._auto_fit_range(context, layout, settings)
+        state.graph_auto_height = not state.graph_auto_height
+
+    def _graph_hover_cursor(self, context, layout, settings, mx: float, my: float, ctrl: bool = False) -> str:
+        g = self._graph_context(context, layout, settings)
+        if ctrl and self._curve_under_pointer(context, g, layout, settings, mx, my) is not None:
+            return "COPY"  # arrow with a plus: Ctrl + click adds a keyframe here
         box = screen_box(selected_screen_points(g.channels, g.to_x, g.to_y))
         if box is None:
             return ""
@@ -809,11 +861,12 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         settings,
         mx: float,
         my: float,
+        ctrl: bool = False,
     ) -> str:
         """Cursor for the hovered spot: resize arrows on grips and on layer bar edges."""
         kind = cursor_for_zone(zone)
         if not kind and zone == "TRACK_BODY" and settings.show_graph_editor:
-            return self._graph_hover_cursor(context, layout, settings, mx, my)
+            return self._graph_hover_cursor(context, layout, settings, mx, my, ctrl)
         if kind or zone != "TRACK_BODY" or layer_name is None or prop_name is not None:
             return kind
         obj = context.scene.objects.get(layer_name)
