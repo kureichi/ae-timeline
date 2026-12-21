@@ -426,10 +426,11 @@ def _draw_playhead(context: bpy.types.Context, layout: TimelineLayout, settings)
 
 def _curve_color(channel, selected: bool) -> tuple[float, float, float, float]:
     """AE value-graph colors: X red, Y green, Z blue; single-dimension properties are red."""
+    axis = channel.comp
     if channel.ndims <= 1:
-        base = AETheme.GRAPH_CURVE_X
-    else:
-        base = (AETheme.GRAPH_CURVE_X, AETheme.GRAPH_CURVE_Y, AETheme.GRAPH_CURVE_Z)[min(channel.comp, 2)]
+        # A single axis split out of a vector keeps its own color (Y Position green, Z Rotation blue)
+        axis = channel.index if channel.data_path in {"location", "rotation_euler", "scale"} else 0
+    base = (AETheme.GRAPH_CURVE_X, AETheme.GRAPH_CURVE_Y, AETheme.GRAPH_CURVE_Z)[min(axis, 2)]
     k = 1.0 if selected else 0.62
     return (base[0] * k, base[1] * k, base[2] * k, 1.0)
 

@@ -35,12 +35,16 @@ PROP_SPECS: dict[str, PropSpec] = {
     "Z Position": PropSpec("location", (2,), 1.0, 2, "", 0.05),
     "Scale": PropSpec("scale", (0, 1, 2), 100.0, 1, "%", 1.0),
     "Rotation": PropSpec("rotation_euler", (0, 1, 2), _DEG, 1, "\u00b0", 1.0),
+    "X Rotation": PropSpec("rotation_euler", (0,), _DEG, 1, "\u00b0", 1.0),
+    "Y Rotation": PropSpec("rotation_euler", (1,), _DEG, 1, "\u00b0", 1.0),
+    "Z Rotation": PropSpec("rotation_euler", (2,), _DEG, 1, "\u00b0", 1.0),
     "Opacity": PropSpec("color", (3,), 100.0, 1, "%", 1.0, 0.0, 1.0),
 }
 
 PROP_TO_DATA_PATH: dict[str, str] = {name: spec.data_path for name, spec in PROP_SPECS.items()}
 
 SEPARATED_POSITION: tuple[str, ...] = ("X Position", "Y Position", "Z Position")
+SPLIT_ROTATION: tuple[str, ...] = ("X Rotation", "Y Rotation", "Z Rotation")
 
 
 @dataclass(frozen=True)
@@ -54,13 +58,17 @@ class KeyframeMarker:
 
 
 def expand_property_names(names: tuple[str, ...], separate_position: bool) -> tuple[str, ...]:
-    """Replace "Position" with X/Y/Z Position rows when dimensions are separated."""
-    if not separate_position:
-        return names
+    """Expand grouped names into the rows that are shown.
+
+    Rotation always becomes X/Y/Z Rotation rows (like a 3D layer in After Effects); Position
+    becomes X/Y/Z Position rows only when dimensions are separated.
+    """
     out: list[str] = []
     for name in names:
-        if name == "Position":
+        if name == "Position" and separate_position:
             out.extend(SEPARATED_POSITION)
+        elif name == "Rotation":
+            out.extend(SPLIT_ROTATION)
         else:
             out.append(name)
     return tuple(out)
