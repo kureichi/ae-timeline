@@ -695,8 +695,6 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             lambda px: x_to_frame(px, tb.x, settings.scroll_x, settings.pixels_per_frame),
         )
 
-    def _graph_hover_cursor(self, context, layout, settings, mx: float, my: float, ctrl: bool = False) -> str:
-=======
     def _auto_fit_range(self, context, layout, settings) -> tuple[float, float] | None:
         """The auto-height value range of the graph as (vmin, vmax), or None without curves."""
         g = self._graph_context(context, layout, settings)
@@ -712,7 +710,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             state.graph_manual_view = self._auto_fit_range(context, layout, settings)
         state.graph_auto_height = not state.graph_auto_height
 
-    def _graph_hover_cursor(self, context, layout, settings, mx: float, my: float) -> str:
+    def _graph_hover_cursor(self, context, layout, settings, mx: float, my: float, ctrl: bool = False) -> str:
         g = self._graph_context(context, layout, settings)
         if ctrl and self._curve_under_pointer(context, g, layout, settings, mx, my) is not None:
             return "COPY"  # arrow with a plus: a click adds a keyframe here
