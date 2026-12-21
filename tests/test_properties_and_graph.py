@@ -33,10 +33,17 @@ class _KP:
         object.__setattr__(self, key, value)
 
 
+class _KPList(list):
+    def insert(self, frame, value, *args):  # mimics fcurve.keyframe_points.insert(frame, value)
+        kp = _KP(frame, value)
+        self.append(kp)
+        return kp
+
+
 class _FC:
     def __init__(self, data_path: str, index: int, points) -> None:
         self.data_path, self.array_index = data_path, index
-        self.keyframe_points = [_KP(*p) for p in points]
+        self.keyframe_points = _KPList(_KP(*p) for p in points)
 
     def update(self) -> None:
         self.keyframe_points.sort(key=lambda k: k.co.x)
@@ -258,6 +265,37 @@ class TestHandleClamp(unittest.TestCase):
     def test_handle_cannot_cross_its_own_key(self) -> None:
         x, _ = gm.clamp_handle_to_neighbour(10.0, 0.0, 4.0, 1.0, "R", 30.0)
         self.assertEqual(x, 10.0)
+
+
+class TestCurveKeyframe(unittest.TestCase):
+    def setUp(self) -> None:
+        self.obj = _Obj()
+        self.scene = NS(objects=NS(get=lambda name: self.obj if name == "Cube" else None))
+        self.channels = gm.collect_graph_channels(self.scene, [("Cube", "Position")], set())
+
+    def test_hit_curve_finds_line_and_frame(self) -> None:
+        # X channel runs 0 -> 4 over frames 1..9; ppf 10, value scale 10 px
+        to_x, to_y = (lambda f: f * 10.0), (lambda v: 100.0 + v * 10.0)
+        hit = gm.hit_curve(self.scene, self.channels, 50.0, 120.0, to_x, to_y, lambda x: x / 10.0)
+        self.assertIsNotNone(hit)
+        self.assertEqual(hit[0].index, 0)
+        self.assertEqual(hit[1], 5)
+
+    def test_hit_curve_misses_far_pointer(self) -> None:
+        to_x, to_y = (lambda f: f * 10.0), (lambda v: 100.0 + v * 10.0)
+        self.assertIsNone(gm.hit_curve(self.scene, self.channels, 50.0, 400.0, to_x, to_y, lambda x: x / 10.0))
+
+    def test_insert_key_keeps_curve_value_on_all_channels(self) -> None:
+        self.assertTrue(gm.insert_key_on_curve(self.scene, "Cube", "Position", 5))
+        fx, fy = self.obj.fcurves
+        self.assertEqual(len(fx.keyframe_points), 3)
+        self.assertEqual(len(fy.keyframe_points), 3)
+        new = [k for k in fx.keyframe_points if k.co.x == 5.0][0]
+        self.assertAlmostEqual(new.co.y, 2.0)
+
+    def test_insert_key_skips_existing_frame(self) -> None:
+        self.assertFalse(gm.insert_key_on_curve(self.scene, "Cube", "Position", 1))
+        self.assertEqual(len(self.obj.fcurves[0].keyframe_points), 2)
 
 
 class TestAntiAliasGeometry(unittest.TestCase):
