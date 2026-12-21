@@ -206,18 +206,26 @@ class TestGraphEditorUx(unittest.TestCase):
         self.assertEqual(gm.constrain_handle_axis((10.0, 10.0), (50.0, 14.0)), (50.0, 10.0))  # horizontal
         self.assertEqual(gm.constrain_handle_axis((10.0, 10.0), (13.0, 60.0)), (10.0, 60.0))  # vertical
 
-    def test_vertical_zoom_keeps_pointer_value(self) -> None:
+    def test_manual_zoom_keeps_pointer_value(self) -> None:
         ch = gm.collect_graph_channels(self.scene, [("Cube", "Position")], self.selected, 0, 12, 10.0)
         base = gm.compute_graph_view(ch)
-        zoom, offset = gm.zoom_view_about(ch, base, 2.0, 0.25)
-        view = gm.resolve_view(ch, None, zoom, offset)
-        self.assertAlmostEqual(view.span, base.span / 2.0)
+        vmin, vmax = gm.zoom_manual_view(base, 2.0, 0.25)
+        self.assertAlmostEqual(vmax - vmin, base.span / 2.0)
         anchor = base.vmin + 0.25 * base.span
-        self.assertAlmostEqual((anchor - view.vmin) / view.span, 0.25)
-        self.assertEqual(gm.zoom_view_about(ch, base, 10_000.0, 0.5)[0], gm.GRAPH_ZOOM_MAX)
+        self.assertAlmostEqual((anchor - vmin) / (vmax - vmin), 0.25)
 
-    def test_locked_view_ignores_zoom(self) -> None:
-        view = gm.resolve_view([], (1.0, 3.0), 5.0, 9.0)
+    def test_manual_zoom_out_is_bounded(self) -> None:
+        base = gm.GraphView(0.0, 10.0)
+        vmin, vmax = gm.zoom_manual_view(base, 1e-9, 0.5, fit=base)
+        self.assertAlmostEqual(vmax - vmin, 10.0 * gm.GRAPH_MAX_SPAN_FACTOR)
+
+    def test_auto_height_ignores_manual_range(self) -> None:
+        ch = gm.collect_graph_channels(self.scene, [("Cube", "Position")], self.selected, 0, 12, 10.0)
+        self.assertEqual(gm.resolve_view(ch, None, None).span, gm.compute_graph_view(ch).span)
+        self.assertEqual(gm.resolve_view(ch, None, (5.0, 6.0)).span, 1.0)
+
+    def test_locked_view_wins_over_manual(self) -> None:
+        view = gm.resolve_view([], (1.0, 3.0), (5.0, 9.0))
         self.assertEqual((view.vmin, view.vmax), (1.0, 3.0))
 
     def test_shift_object_keyframes_moves_everything(self) -> None:

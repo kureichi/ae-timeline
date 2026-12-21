@@ -47,6 +47,7 @@ class TimelineLayout:
     footer_left: Rect
     footer_right: Rect
     zoom_slider: Rect
+    graph_auto_btn: Rect
 
 
 def compute_layout(
@@ -115,6 +116,11 @@ def compute_layout(
     footer_right = Rect(right_x, 0.0, right_w, AETheme.FOOTER_HEIGHT)
     zoom_w = min(130.0, max(60.0, right_w * 0.25))
     zoom_slider = Rect(right_x + 12.0, 3.0, zoom_w, AETheme.FOOTER_HEIGHT - 6.0)
+    # Auto-height toggle of the graph editor (magnifier with up/down arrows), right of the zoom slider
+    auto_btn_w = 34.0
+    graph_auto_btn = Rect(zoom_slider.right + 14.0, 2.0, auto_btn_w, AETheme.FOOTER_HEIGHT - 4.0)
+    if graph_auto_btn.right > right_x + right_w - 4.0:
+        graph_auto_btn = Rect(0.0, 0.0, 0.0, 0.0)
 
     return TimelineLayout(
         panel=panel,
@@ -131,6 +137,7 @@ def compute_layout(
         footer_left=footer_left,
         footer_right=footer_right,
         zoom_slider=zoom_slider,
+        graph_auto_btn=graph_auto_btn,
     )
 
 
@@ -158,6 +165,8 @@ def hit_test_zone(px: float, py: float, layout: TimelineLayout) -> str:
         return "LAYER_BODY"
     if layout.track_body.contains(px, py):
         return "TRACK_BODY"
+    if layout.graph_auto_btn.w > 0.0 and layout.graph_auto_btn.contains(px, py):
+        return "GRAPH_AUTO"
     if layout.footer_left.contains(px, py) or layout.footer_right.contains(px, py):
         return "FOOTER"
     return "PANEL"
