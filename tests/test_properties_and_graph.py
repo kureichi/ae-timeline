@@ -221,6 +221,28 @@ class TestGraphEditorUx(unittest.TestCase):
         self.assertEqual([k.co.x for k in self.obj.fcurves[1].keyframe_points], [1.0, 9.0])
 
 
+class TestHandleClamp(unittest.TestCase):
+    def test_right_handle_stops_at_next_key(self) -> None:
+        x, y = gm.clamp_handle_to_neighbour(10.0, 0.0, 50.0, 8.0, "R", 30.0)
+        self.assertEqual(x, 30.0)
+        self.assertAlmostEqual(y, 4.0)  # slope preserved: 8 * (20 / 40)
+
+    def test_left_handle_stops_at_previous_key(self) -> None:
+        x, y = gm.clamp_handle_to_neighbour(10.0, 0.0, -20.0, -6.0, "L", 0.0)
+        self.assertEqual(x, 0.0)
+        self.assertAlmostEqual(y, -2.0)
+
+    def test_handle_inside_range_unchanged(self) -> None:
+        self.assertEqual(gm.clamp_handle_to_neighbour(10.0, 1.0, 20.0, 3.0, "R", 30.0), (20.0, 3.0))
+
+    def test_no_neighbour_means_no_upper_limit(self) -> None:
+        self.assertEqual(gm.clamp_handle_to_neighbour(10.0, 0.0, 99.0, 2.0, "R", None), (99.0, 2.0))
+
+    def test_handle_cannot_cross_its_own_key(self) -> None:
+        x, _ = gm.clamp_handle_to_neighbour(10.0, 0.0, 4.0, 1.0, "R", 30.0)
+        self.assertEqual(x, 10.0)
+
+
 class TestAntiAliasGeometry(unittest.TestCase):
     def test_polyline_mesh_feathers_edges(self) -> None:
         from addon_ae_timeline.ui import aa_geometry as aa
