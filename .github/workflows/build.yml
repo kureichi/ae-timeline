@@ -1,0 +1,21 @@
+name: ZIP add-on folder and upload to artifact
+
+on:
+  workflow-dispatch:
+  pull-request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  build-and-zip:
+    runs-on: ubuntu-slim
+  steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Upload artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: ae_timeline
+        path: addon_ae_timeline
