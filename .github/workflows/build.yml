@@ -15,6 +15,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Move license file
+        run: |
+          mv LICENSE addon_ae_timeline/
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
