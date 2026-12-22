@@ -123,3 +123,25 @@ def collect_scene_layers(
             )
         )
     return layers
+
+
+def move_layer_bars(scene, targets: dict[str, tuple[int, int]], delta: int, step: int) -> set[str]:
+    """Move several layers' duration bars together.
+
+    ``targets`` maps layer name -> its (frame_in, frame_out) when the drag started and ``delta`` is
+    the total shift since then. ``step`` is the part of it not yet applied to the keyframes; the
+    keyframes of every moved layer follow by that much. Returns the layers whose keys moved.
+    """
+    from .keyframe_model import shift_object_keyframes
+
+    moved: set[str] = set()
+    for name, (initial_in, initial_out) in targets.items():
+        obj = scene.objects.get(name)
+        if obj is None:
+            continue
+        obj.ae_timeline.frame_in = initial_in + delta
+        obj.ae_timeline.frame_out = initial_out + delta
+        if step != 0:
+            shift_object_keyframes(obj, step)
+            moved.add(name)
+    return moved
