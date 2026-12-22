@@ -1,4 +1,4 @@
-![build status](https://img.shields.io/github/actions/workflow/status/kureichi/ae-timeline/build.yml?branch=main) ![license](https://img.shields.io/github/license/kureichi/ae-timeline) ![status](https://img.shields.io/badge/status-early_development-yellow) ![stars](https://img.shields.io/github/stars/kureichi/ae-timeline)
+ ![status](https://img.shields.io/badge/status-early_development-yellow) ![build status](https://img.shields.io/github/actions/workflow/status/kureichi/ae-timeline/build.yml?branch=main) ![license](https://img.shields.io/github/license/kureichi/ae-timeline) ![stars](https://img.shields.io/github/stars/kureichi/ae-timeline)
 
 ## ae-timeline
 
