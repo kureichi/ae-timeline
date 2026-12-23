@@ -48,7 +48,13 @@ from ..core.keyframe_model import (
     set_property_value,
     shift_object_keyframes,
 )
-from ..core.layer_model import TRANSFORM_PROPERTIES, collect_scene_layers, move_layer_bars
+from ..core.layer_model import (
+    TRANSFORM_PROPERTIES,
+    apply_stack_order,
+    collect_scene_layers,
+    move_layer_bars,
+    reorder_names,
+)
 from ..core.state import get_runtime_state
 from ..core.time_math import clamp, frame_to_x, x_to_frame
 from ..properties.timeline_props import ensure_object_ae_range, sync_scene_layer_visibility
@@ -58,6 +64,8 @@ from ..ui.layout import (
     compute_layout,
     cursor_for_zone,
     hit_test_zone,
+    layer_block_heights,
+    layer_drop_target,
     SCALE_CHAIN_SLOT,
     scale_chain_rect,
     value_field_layout,
@@ -292,6 +300,26 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 state.box_zone = ""
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
+
+        if state.layer_drag_anchor is not None:
+            if event.type == "MOUSEMOVE":
+                if abs(my - state.drag_start_y) >= 4.0:
+                    state.layer_drag_moved = True
+                    self._set_cursor(context, "HAND")
+                state.layer_drag_y = my
+                _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+            if event.type == "LEFTMOUSE" and event.value == "RELEASE":
+                self._finish_layer_drag(context, layout, settings, my)
+                _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+            if event.type in {"ESC", "RIGHTMOUSE"} and event.value == "PRESS":
+                state.clear_layer_drag()
+                self._set_cursor(context, "")
+                _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+            if event.type not in _MOUSE_EVENT_TYPES and not event.type.startswith("TIMER"):
+                return {"RUNNING_MODAL"}  # no shortcuts in the middle of a drag (wheel still scrolls)
 
         if state.drag_bar_layer is not None:
             if event.type == "MOUSEMOVE":
@@ -871,6 +899,8 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             return "MOVE_X"
         if state.is_dragging_value:
             return "SCROLL_X"
+        if state.layer_drag_anchor is not None:
+            return "HAND" if state.layer_drag_moved else ""
         if state.drag_bar_layer is not None:
             return "MOVE_X" if state.drag_bar_mode in {"TRIM_IN", "TRIM_OUT"} else ""
         if (
@@ -1255,9 +1285,43 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         name_cell_x = lb.x + layout.col2_x
         name_cell_right = (lb.right - 98.0) if lb.w > 280.0 else (lb.right - 6.0)
         if name_cell_x <= mx <= name_cell_right:
-            self._select_layer_object(context, obj, additive=event.shift)
+            self._begin_layer_drag(context, obj, my, additive=event.shift)
         else:
             self._start_box_select("LAYER_BODY", mx, my)
+
+    def _begin_layer_drag(self, context, obj: bpy.types.Object, my: float, additive: bool) -> None:
+        """Press on a layer name: select it and get ready to drag the selection up or down."""
+        state = get_runtime_state()
+        # Pressing an already selected layer keeps the selection so the whole group can be dragged;
+        # if the mouse is released without moving, only that layer stays selected.
+        keep_selection = not additive and self._layer_is_explicit(obj)
+        if not keep_selection:
+            self._select_layer_object(context, obj, additive=additive)
+        state.layer_drag_anchor = obj.name
+        state.layer_drag_names = {o.name for o in context.scene.objects if self._layer_is_explicit(o)} | {obj.name}
+        state.layer_drag_select_on_click = keep_selection
+        state.layer_drag_moved = False
+        state.layer_drag_y = my
+        state.drag_start_y = my
+
+    def _finish_layer_drag(self, context, layout, settings, my: float) -> None:
+        state = get_runtime_state()
+        if state.layer_drag_moved:
+            layers = collect_scene_layers(context, state.expanded_layers, state.selected_layers, state.visible_props)
+            insert_at, _gap_y = layer_drop_target(
+                my, layer_block_heights(layers), layout.layer_body.top + settings.scroll_y
+            )
+            names = [layer.name for layer in layers]
+            new_names = reorder_names(names, state.layer_drag_names, insert_at)
+            if new_names != names:
+                apply_stack_order(context.scene, new_names)
+                self._undo_push("AE Timeline: Reorder Layers")
+        elif state.layer_drag_select_on_click:
+            obj = context.scene.objects.get(state.layer_drag_anchor)
+            if obj is not None:
+                self._select_layer_object(context, obj)
+        state.clear_layer_drag()
+        self._set_cursor(context, "")
 
     def _handle_track_click(
         self,

@@ -59,6 +59,13 @@ class TimelineRuntimeState:
     drag_bar_last_delta: int = 0  # frames the layer's keyframes already followed
     drag_bar_targets: dict[str, tuple[int, int]] = field(default_factory=dict)  # layer -> initial (in, out) of every layer moved together
 
+    # Layer reorder drag (dragging a layer name up or down)
+    layer_drag_anchor: str | None = None  # layer under the pointer when the drag started
+    layer_drag_names: set[str] = field(default_factory=set)  # every layer being moved
+    layer_drag_moved: bool = False  # False while it is still just a click
+    layer_drag_y: float = 0.0
+    layer_drag_select_on_click: bool = False  # plain click inside a multi-selection
+
     # Keyframe drag state
     drag_kf_last_delta: int = 0
 
@@ -84,6 +91,12 @@ class TimelineRuntimeState:
         """Forget selected properties and the layers that were selected only through them."""
         self.selected_props.clear()
         self.implicit_layers.clear()
+
+    def clear_layer_drag(self) -> None:
+        self.layer_drag_anchor = None
+        self.layer_drag_names = set()
+        self.layer_drag_moved = False
+        self.layer_drag_select_on_click = False
 
     def reset_interactions(self) -> None:
         self.is_scrubbing = False
@@ -111,6 +124,7 @@ class TimelineRuntimeState:
         self.drag_bar_mode = None
         self.drag_bar_last_delta = 0
         self.drag_bar_targets = {}
+        self.clear_layer_drag()
         self.hovered_zone = "NONE"
         self.hovered_layer_name = None
 

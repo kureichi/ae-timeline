@@ -5,9 +5,11 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from addon_ae_timeline.core.layer_model import apply_stack_order, reorder_names, sort_by_stack_order
 from addon_ae_timeline.core.state import TimelineRuntimeState
 from addon_ae_timeline.core.time_math import (
     compute_ruler_step,
@@ -21,6 +23,7 @@ from addon_ae_timeline.ui.layout import (
     compute_layout,
     cursor_for_zone,
     hit_test_zone,
+    layer_drop_target,
     value_field_layout,
     value_start_x,
 )
@@ -164,6 +167,46 @@ class TestValuePlacement(unittest.TestCase):
     def test_field_layout_spans_follow_start(self) -> None:
         x0, spans = value_field_layout(["1", "22"], 460.0, lambda t: 6.0 * len(t))
         self.assertEqual(spans[0][0], x0)
+
+
+class TestLayerReorder(unittest.TestCase):
+    NAMES = ["a", "b", "c", "d", "e"]
+
+    def test_single_layer_moves_up_and_down(self) -> None:
+        self.assertEqual(reorder_names(self.NAMES, {"d"}, 1), ["a", "d", "b", "c", "e"])
+        self.assertEqual(reorder_names(self.NAMES, {"b"}, 4), ["a", "c", "d", "b", "e"])
+        self.assertEqual(reorder_names(self.NAMES, {"a"}, 5), ["b", "c", "d", "e", "a"])
+
+    def test_multiple_layers_move_together_and_keep_their_order(self) -> None:
+        self.assertEqual(reorder_names(self.NAMES, {"b", "d"}, 0), ["b", "d", "a", "c", "e"])
+        self.assertEqual(reorder_names(self.NAMES, {"b", "d"}, 5), ["a", "c", "e", "b", "d"])
+        self.assertEqual(reorder_names(self.NAMES, {"a", "e"}, 2), ["b", "a", "e", "c", "d"])
+
+    def test_dropping_in_place_changes_nothing(self) -> None:
+        for insert_at in (1, 2, 3):
+            self.assertEqual(reorder_names(self.NAMES, {"b", "c"}, insert_at), self.NAMES)
+
+    def test_stored_order_and_new_layers_on_top(self) -> None:
+        class Objects(dict):
+            def __iter__(self):
+                return iter(self.values())
+
+        def layer(name):
+            return SimpleNamespace(name=name, ae_timeline=SimpleNamespace(stack_order=0))
+
+        scene = SimpleNamespace(objects=Objects({n: layer(n) for n in "abc"}))
+        self.assertEqual([o.name for o in sort_by_stack_order(scene.objects)], ["a", "b", "c"])
+        apply_stack_order(scene, ["c", "a", "b"])
+        scene.objects["d"] = layer("d")
+        self.assertEqual([o.name for o in sort_by_stack_order(scene.objects)], ["d", "c", "a", "b"])
+
+    def test_drop_target_uses_the_middle_of_each_layer(self) -> None:
+        heights = [20.0, 100.0, 20.0]  # the second layer is expanded
+        self.assertEqual(layer_drop_target(500.0, heights, 200.0), (0, 200.0))
+        self.assertEqual(layer_drop_target(185.0, heights, 200.0), (1, 180.0))
+        self.assertEqual(layer_drop_target(131.0, heights, 200.0), (1, 180.0))
+        self.assertEqual(layer_drop_target(129.0, heights, 200.0), (2, 80.0))
+        self.assertEqual(layer_drop_target(0.0, heights, 200.0), (3, 60.0))
 
 
 if __name__ == "__main__":
