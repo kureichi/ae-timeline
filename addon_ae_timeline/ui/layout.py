@@ -200,6 +200,27 @@ def hit_test_zone(px: float, py: float, layout: TimelineLayout) -> str:
     return "PANEL"
 
 
+def pickwhip_rect(layer_right: float, row_y: float) -> Rect:
+    """Hit box of the parent pick whip icon at the start of the Parent & Link column."""
+    return Rect(layer_right - AETheme.PARENT_COL_WIDTH, row_y + 2.0, 18.0, AETheme.ROW_HEIGHT - 4.0)
+
+
+def parent_box_rect(layer_right: float, row_y: float) -> Rect:
+    """Hit/draw box of the parent dropdown, right of the pick whip."""
+    x = pickwhip_rect(layer_right, row_y).right + 2.0
+    return Rect(x, row_y + 3.0, layer_right - x - 6.0, AETheme.ROW_HEIGHT - 6.0)
+
+
+def layer_row_bottoms(layers, first_top: float) -> list[float]:
+    """Bottom y of every layer's own row, listed top to bottom starting at ``first_top``."""
+    bottoms: list[float] = []
+    y = first_top
+    for height in layer_block_heights(layers):
+        bottoms.append(y - AETheme.ROW_HEIGHT)
+        y -= height
+    return bottoms
+
+
 def layer_drop_target(my: float, block_heights, first_top: float) -> tuple[int, float]:
     """Gap where dragged layers would be dropped: (insert index, y of that gap).
 

@@ -37,6 +37,7 @@ class LayerItem:
     name: str
     obj_type: str
     parent_name: str
+    parent_index: int  # stack number of the parent layer, 0 without one
     visible: bool
     selected: bool
     active: bool
@@ -88,7 +89,9 @@ def collect_scene_layers(
     active_obj = getattr(context, "active_object", None)
 
     layers: list[LayerItem] = []
-    for idx, obj in enumerate(sort_by_stack_order(scene.objects), start=1):
+    ordered = sort_by_stack_order(scene.objects)
+    numbers = {obj.name: number for number, obj in enumerate(ordered, start=1)}
+    for idx, obj in enumerate(ordered, start=1):
         frame_in, frame_out = ensure_object_ae_range(obj, scene)
         ae = obj.ae_timeline
         rot = obj.rotation_euler
@@ -105,6 +108,7 @@ def collect_scene_layers(
                 name=obj.name,
                 obj_type=obj.type,
                 parent_name=obj.parent.name if obj.parent else "None",
+                parent_index=numbers.get(obj.parent.name, 0) if obj.parent else 0,
                 visible=bool(ae.enabled),
                 selected=is_selected,
                 active=(obj == active_obj) and is_selected,

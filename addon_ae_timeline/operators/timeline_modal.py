@@ -56,7 +56,9 @@ from ..core.layer_model import (
     layer_range_names,
     move_layer_bars,
     reorder_names,
+    sort_by_stack_order,
 )
+from ..core.parenting import is_same_or_descendant, parent_targets, set_layer_parents
 from ..core.state import get_runtime_state
 from ..core.time_math import clamp, frame_to_x, x_to_frame
 from ..properties.timeline_props import ensure_object_ae_range, sync_scene_layer_visibility
@@ -68,6 +70,9 @@ from ..ui.layout import (
     hit_test_zone,
     layer_block_heights,
     layer_drop_target,
+    layer_row_bottoms,
+    parent_box_rect,
+    pickwhip_rect,
     SCALE_CHAIN_SLOT,
     scale_chain_rect,
     value_field_layout,
@@ -134,6 +139,28 @@ def _playback_handlers():
         (bpy.app.handlers.animation_playback_pre, _on_playback_start),
         (bpy.app.handlers.animation_playback_post, _on_playback_stop),
     )
+
+
+def _layer_is_explicit(obj: bpy.types.Object) -> bool:
+    """True when the layer was selected on its own (not only through a property)."""
+    state = get_runtime_state()
+    return obj.name in state.selected_layers or (obj.select_get() and obj.name not in state.implicit_layers)
+
+
+def _parent_change_targets(scene: bpy.types.Scene, source: str) -> list[str]:
+    """Layers a parent change on ``source``'s row applies to (the whole selection if it is in it)."""
+    order = [obj.name for obj in sort_by_stack_order(scene.objects)]
+    selected = {obj.name for obj in scene.objects if _layer_is_explicit(obj)}
+    return parent_targets(source, selected, order)
+
+
+def _change_parent(context: bpy.types.Context, source: str, parent_name: str | None) -> bool:
+    scene = context.scene
+    changed = set_layer_parents(scene, _parent_change_targets(scene, source), parent_name)
+    if changed:
+        sync_scene_layer_visibility(scene)
+        _tag_redraw_view3d(context)
+    return bool(changed)
 
 
 def _tag_redraw_view3d(context: bpy.types.Context) -> None:
@@ -341,6 +368,25 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             if event.type not in _MOUSE_EVENT_TYPES and not event.type.startswith("TIMER"):
                 return {"RUNNING_MODAL"}  # no shortcuts in the middle of a drag (wheel still scrolls)
 
+        if state.whip_source is not None:
+            if event.type == "MOUSEMOVE":
+                self._move_pick_whip(context, layout, settings, mx, my)
+                _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+            if event.type == "LEFTMOUSE" and event.value == "RELEASE":
+                self._move_pick_whip(context, layout, settings, mx, my)
+                if state.whip_target and _change_parent(context, state.whip_source, state.whip_target):
+                    self._undo_push("AE Timeline: Parent Layers")
+                state.clear_pick_whip()
+                _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+            if event.type in {"ESC", "RIGHTMOUSE"} and event.value == "PRESS":
+                state.clear_pick_whip()
+                _tag_redraw_view3d(context)
+                return {"RUNNING_MODAL"}
+            if event.type not in _MOUSE_EVENT_TYPES and not event.type.startswith("TIMER"):
+                return {"RUNNING_MODAL"}  # no shortcuts in the middle of a drag (wheel still scrolls)
+
         if state.drag_bar_layer is not None:
             if event.type == "MOUSEMOVE":
                 delta_frames = int(round((mx - state.drag_start_x) / max(0.001, settings.pixels_per_frame)))
@@ -432,6 +478,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         zone = hit_test_zone(mx, my, layout)
         if zone == "OUTSIDE":
             self._set_cursor(context, "")
+            state.hovered_whip = None
             if state.hovered_zone != "OUTSIDE":
                 state.hovered_zone = "OUTSIDE"
                 state.hovered_layer_name = None
@@ -454,6 +501,14 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 comp = self._value_field_at(hover_obj, hovered_prop, mx, layout) if hover_obj is not None else None
                 if comp is not None:
                     hovered_value = (state.hovered_layer_name, hovered_prop, comp)
+            hovered_whip = None
+            if zone == "LAYER_BODY" and state.hovered_layer_name and hovered_prop is None and layout.layer_body.w > 280.0:
+                icon = pickwhip_rect(layout.layer_body.right, 0.0)
+                if icon.x <= mx <= icon.right:
+                    hovered_whip = state.hovered_layer_name
+            if hovered_whip != state.hovered_whip:
+                state.hovered_whip = hovered_whip
+                _tag_redraw_view3d(context)
             if hovered_value != state.hovered_value:
                 state.hovered_value = hovered_value
                 _tag_redraw_view3d(context)
@@ -873,6 +928,54 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
 
         context.window_manager.popup_menu(draw, title="Position")
 
+    def _move_pick_whip(self, context, layout, settings, mx: float, my: float) -> None:
+        """Follow the pointer and find the layer row that can become the parent."""
+        state = get_runtime_state()
+        state.whip_x, state.whip_y = mx, my
+        state.whip_target = None
+        lb = layout.layer_body
+        if not lb.contains(mx, my):
+            return
+        layers = collect_scene_layers(context, state.expanded_layers, state.selected_layers, state.visible_props)
+        first_top = lb.top + settings.scroll_y
+        blocks = zip(layers, layer_row_bottoms(layers, first_top), layer_block_heights(layers))
+        for layer, row_y, height in blocks:
+            block_top = row_y + AETheme.ROW_HEIGHT
+            if block_top - height <= my <= block_top:  # the layer row or one of its properties
+                candidate = context.scene.objects.get(layer.name)
+                targets = _parent_change_targets(context.scene, state.whip_source)
+                if candidate is not None and any(
+                    not is_same_or_descendant(candidate, context.scene.objects.get(name)) for name in targets
+                ):
+                    state.whip_target = layer.name
+                return
+
+    def _open_parent_menu(self, context: bpy.types.Context, layer_name: str) -> None:
+        """Dropdown with "None" and every layer, the current parent marked (After Effects)."""
+        obj = context.scene.objects.get(layer_name)
+        if obj is None:
+            return
+        parent_name = obj.parent.name if obj.parent else ""
+        entries = [
+            (f"{number}. {other.name}", other.name, not is_same_or_descendant(other, obj))
+            for number, other in enumerate(sort_by_stack_order(context.scene.objects), start=1)
+        ]
+
+        def draw(menu, _context) -> None:
+            column = menu.layout.column()
+            for index, (label, name, enabled) in enumerate([("None", "", True), *entries]):
+                if index == 1:
+                    column.separator()
+                row = column.row()
+                row.enabled = enabled
+                op = row.operator(
+                    "ae_timeline.set_parent", text=label, icon="DOT" if name == parent_name else "BLANK1"
+                )
+                op.layer_name = layer_name
+                op.parent_name = name
+
+        context.window_manager.popup_menu(draw, title="Parent & Link")
+
     def _undo_push(self, message: str) -> None:
         try:
             bpy.ops.ed.undo_push(message=message)
@@ -944,6 +1047,8 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             return "MOVE_X"
         if state.is_dragging_value:
             return "SCROLL_X"
+        if state.whip_source is not None:
+            return ""
         if state.layer_drag_anchor is not None:
             return "HAND" if state.layer_drag_moved else ""
         if state.drag_bar_layer is not None:
@@ -1130,15 +1235,10 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         if not obj.hide_viewport:
             context.view_layer.objects.active = obj
 
-    def _layer_is_explicit(self, obj: bpy.types.Object) -> bool:
-        """True when the layer was selected on its own (not only through a property)."""
-        state = get_runtime_state()
-        return obj.name in state.selected_layers or (obj.select_get() and obj.name not in state.implicit_layers)
-
     def _implicit_select_layer(self, context: bpy.types.Context, obj: bpy.types.Object) -> None:
         """Select a layer because one of its properties was selected first (border-only visual)."""
         state = get_runtime_state()
-        if self._layer_is_explicit(obj):
+        if _layer_is_explicit(obj):
             return
         state.implicit_layers.add(obj.name)
         if not obj.hide_viewport:
@@ -1164,7 +1264,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             self._implicit_select_layer(context, obj)
             return
 
-        explicit = self._layer_is_explicit(obj)
+        explicit = _layer_is_explicit(obj)
         state.selected_keyframes.clear()
         state.clear_prop_selection()
         if not explicit:
@@ -1351,10 +1451,23 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 state.visible_props[layer_name] = TRANSFORM_PROPERTIES
             return
 
-        # Layer Name cell (matches AE: clicking the Layer Name selects the layer)
         lb = layout.layer_body
+        # Parent & Link: neither the pick whip nor the dropdown changes the layer selection
+        if lb.w > 280.0:
+            icon = pickwhip_rect(lb.right, 0.0)
+            if icon.x <= mx <= icon.right:
+                state.whip_source = layer_name
+                state.whip_target = None
+                state.whip_x, state.whip_y = mx, my
+                return
+            box = parent_box_rect(lb.right, 0.0)
+            if box.x <= mx <= box.right:
+                self._open_parent_menu(context, layer_name)
+                return
+
+        # Layer Name cell (matches AE: clicking the Layer Name selects the layer)
         name_cell_x = lb.x + layout.col2_x
-        name_cell_right = (lb.right - 98.0) if lb.w > 280.0 else (lb.right - 6.0)
+        name_cell_right = (lb.right - AETheme.PARENT_COL_WIDTH - 6.0) if lb.w > 280.0 else (lb.right - 6.0)
         if name_cell_x <= mx <= name_cell_right:
             self._begin_layer_drag(context, obj, my, additive=event.shift)
         else:
@@ -1365,7 +1478,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         state = get_runtime_state()
         # Pressing an already selected layer keeps the selection so the whole group can be dragged;
         # if the mouse is released without moving, only that layer stays selected.
-        keep_selection = not additive and self._layer_is_explicit(obj)
+        keep_selection = not additive and _layer_is_explicit(obj)
         if additive:
             self._select_layer_range(context, obj)
         elif not keep_selection:
@@ -1373,7 +1486,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         else:
             state.selection_anchor = obj.name
         state.layer_drag_anchor = obj.name
-        state.layer_drag_names = {o.name for o in context.scene.objects if self._layer_is_explicit(o)} | {obj.name}
+        state.layer_drag_names = {o.name for o in context.scene.objects if _layer_is_explicit(o)} | {obj.name}
         state.layer_drag_select_on_click = keep_selection
         state.layer_drag_moved = False
         state.layer_drag_y = my
@@ -1453,14 +1566,14 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             # Grabbing a bar of an already selected layer keeps the whole selection so the group moves together
             if event.shift:
                 self._select_layer_range(context, obj)
-            elif not self._layer_is_explicit(obj):
+            elif not _layer_is_explicit(obj):
                 self._select_layer_object(context, obj)
             else:
                 state.selection_anchor = obj.name
             state.drag_bar_targets = {}
             if bar_mode == "MOVE":
                 for target in context.scene.objects:
-                    if target.name == layer_name or self._layer_is_explicit(target):
+                    if target.name == layer_name or _layer_is_explicit(target):
                         state.drag_bar_targets[target.name] = ensure_object_ae_range(target, context.scene)
             state.drag_bar_layer = layer_name
             state.drag_start_x = mx
@@ -1509,6 +1622,21 @@ class AE_TIMELINE_OT_toggle_separate_dimensions(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class AE_TIMELINE_OT_set_parent(bpy.types.Operator):
+    """Parent this layer (or every selected layer) to another layer, keeping it in place."""
+
+    bl_idname = "ae_timeline.set_parent"
+    bl_label = "Parent & Link"
+    bl_options = {"UNDO", "INTERNAL"}
+
+    layer_name: bpy.props.StringProperty(name="Layer", default="")
+    parent_name: bpy.props.StringProperty(name="Parent", default="")  # empty = None
+
+    def execute(self, context: bpy.types.Context):
+        changed = _change_parent(context, self.layer_name, self.parent_name or None)
+        return {"FINISHED"} if changed else {"CANCELLED"}
+
+
 class AE_TIMELINE_OT_toggle(bpy.types.Operator):
     """Toggle the After Effects-style timeline overlay in the 3D Viewport."""
 
@@ -1541,6 +1669,7 @@ CLASSES = (
     AE_TIMELINE_OT_canvas_modal,
     AE_TIMELINE_OT_toggle,
     AE_TIMELINE_OT_toggle_separate_dimensions,
+    AE_TIMELINE_OT_set_parent,
 )
 
 
