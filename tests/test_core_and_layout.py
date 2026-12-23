@@ -9,7 +9,12 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from addon_ae_timeline.core.layer_model import apply_stack_order, reorder_names, sort_by_stack_order
+from addon_ae_timeline.core.layer_model import (
+    apply_stack_order,
+    layer_range_names,
+    reorder_names,
+    sort_by_stack_order,
+)
 from addon_ae_timeline.core.state import TimelineRuntimeState
 from addon_ae_timeline.core.time_math import (
     compute_ruler_step,
@@ -138,6 +143,15 @@ class TestRuntimeState(unittest.TestCase):
         state.reset_interactions()
         self.assertEqual(state.splitter_grip, "")
         self.assertIn(("Cube", "Position"), state.selected_props)
+
+    def test_layer_range_names(self) -> None:
+        names = ["a", "b", "c", "d", "e"]
+        self.assertEqual(layer_range_names(names, "b", "d"), ["b", "c", "d"])
+        self.assertEqual(layer_range_names(names, "d", "b"), ["b", "c", "d"])
+        self.assertEqual(layer_range_names(names, "c", "c"), ["c"])
+        self.assertEqual(layer_range_names(names, "a", "e"), names)
+        self.assertEqual(layer_range_names(names, "b", "missing"), [])
+        self.assertEqual(layer_range_names(names, "missing", "b"), [])
 
 
 class TestResizableColumns(unittest.TestCase):

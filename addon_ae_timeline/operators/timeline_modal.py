@@ -53,6 +53,7 @@ from ..core.layer_model import (
     TRANSFORM_PROPERTIES,
     apply_stack_order,
     collect_scene_layers,
+    layer_range_names,
     move_layer_bars,
     reorder_names,
 )
@@ -1086,6 +1087,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
     def _deselect_all(self, context: bpy.types.Context) -> None:
         state = get_runtime_state()
         state.selected_layers.clear()
+        state.selection_anchor = None
         state.selected_keyframes.clear()
         state.clear_prop_selection()
         bpy.ops.object.select_all(action="DESELECT")
@@ -1097,10 +1099,35 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             state.selected_layers.clear()
             state.clear_prop_selection()
             bpy.ops.object.select_all(action="DESELECT")
+            state.selection_anchor = obj.name
 
         state.selected_layers.add(obj.name)
         if not obj.hide_viewport:
             obj.select_set(True)
+            context.view_layer.objects.active = obj
+
+    def _select_layer_range(self, context: bpy.types.Context, obj: bpy.types.Object) -> None:
+        """Select every layer between the last clicked layer (anchor) and ``obj``, inclusive."""
+        state = get_runtime_state()
+        layers = collect_scene_layers(context, state.expanded_layers, state.selected_layers, state.visible_props)
+        range_names = layer_range_names([layer.name for layer in layers], state.selection_anchor or "", obj.name)
+        if not range_names:
+            # No usable anchor (e.g. after deselecting or deleting the anchor): fall back to plain add
+            self._select_layer_object(context, obj, additive=True)
+            state.selection_anchor = obj.name
+            return
+
+        state.selected_layers.clear()
+        state.clear_prop_selection()
+        bpy.ops.object.select_all(action="DESELECT")
+        for name in range_names:
+            target = context.scene.objects.get(name)
+            if target is None:
+                continue
+            state.selected_layers.add(name)
+            if not target.hide_viewport:
+                target.select_set(True)
+        if not obj.hide_viewport:
             context.view_layer.objects.active = obj
 
     def _layer_is_explicit(self, obj: bpy.types.Object) -> bool:
@@ -1339,8 +1366,12 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         # Pressing an already selected layer keeps the selection so the whole group can be dragged;
         # if the mouse is released without moving, only that layer stays selected.
         keep_selection = not additive and self._layer_is_explicit(obj)
-        if not keep_selection:
-            self._select_layer_object(context, obj, additive=additive)
+        if additive:
+            self._select_layer_range(context, obj)
+        elif not keep_selection:
+            self._select_layer_object(context, obj)
+        else:
+            state.selection_anchor = obj.name
         state.layer_drag_anchor = obj.name
         state.layer_drag_names = {o.name for o in context.scene.objects if self._layer_is_explicit(o)} | {obj.name}
         state.layer_drag_select_on_click = keep_selection
@@ -1420,8 +1451,12 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
         bar_mode = bar_hit_mode(mx, bar_x1, bar_x2)
         if bar_mode is not None:
             # Grabbing a bar of an already selected layer keeps the whole selection so the group moves together
-            if event.shift or not self._layer_is_explicit(obj):
-                self._select_layer_object(context, obj, additive=event.shift)
+            if event.shift:
+                self._select_layer_range(context, obj)
+            elif not self._layer_is_explicit(obj):
+                self._select_layer_object(context, obj)
+            else:
+                state.selection_anchor = obj.name
             state.drag_bar_targets = {}
             if bar_mode == "MOVE":
                 for target in context.scene.objects:
