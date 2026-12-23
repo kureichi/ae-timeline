@@ -67,6 +67,19 @@ class TimelineRuntimeState:
     layer_drag_y: float = 0.0
     layer_drag_select_on_click: bool = False  # plain click inside a multi-selection
 
+    # Parent pick whip drag
+    whip_source: str | None = None  # layer whose pick whip is being dragged
+    whip_target: str | None = None  # layer under the pointer that can become the parent
+    whip_x: float = 0.0
+    whip_y: float = 0.0
+    hovered_whip: str | None = None
+
+    # Parent dropdown
+    menu_layer: str | None = None  # layer whose dropdown is open
+    menu_anchor: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)  # x, y, w, h of its box
+    menu_hover: int | None = None
+    menu_scroll: float = 0.0
+
     # Keyframe drag state
     drag_kf_last_delta: int = 0
 
@@ -100,6 +113,15 @@ class TimelineRuntimeState:
         self.layer_drag_moved = False
         self.layer_drag_select_on_click = False
 
+    def clear_pick_whip(self) -> None:
+        self.whip_source = None
+        self.whip_target = None
+
+    def close_parent_menu(self) -> None:
+        self.menu_layer = None
+        self.menu_hover = None
+        self.menu_scroll = 0.0
+
     def reset_interactions(self) -> None:
         self.is_scrubbing = False
         self.is_panning = False
@@ -127,6 +149,9 @@ class TimelineRuntimeState:
         self.drag_bar_last_delta = 0
         self.drag_bar_targets = {}
         self.clear_layer_drag()
+        self.clear_pick_whip()
+        self.close_parent_menu()
+        self.hovered_whip = None
         self.hovered_zone = "NONE"
         self.hovered_layer_name = None
 

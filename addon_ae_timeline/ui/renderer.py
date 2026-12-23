@@ -19,7 +19,8 @@ from ..core.graph_model import (
     shown_properties,
 )
 from ..core.keyframe_model import PROP_SPECS, format_value_components
-from ..core.layer_model import LayerItem, collect_scene_layers
+from ..core.layer_model import LayerItem, collect_scene_layers, sort_by_stack_order
+from ..core.parenting import parent_menu_entries
 from ..core.state import get_runtime_state
 from ..core.time_math import (
     compute_ruler_step,
@@ -38,7 +39,9 @@ from .gpu_primitives import (
     draw_icon_eye,
     draw_icon_chain,
     draw_icon_graph,
+    draw_icon_chevron_down,
     draw_icon_graph_auto_height,
+    draw_icon_pickwhip,
     draw_icon_search,
     draw_icon_stopwatch,
     draw_line,
@@ -52,12 +55,17 @@ from .gpu_primitives import (
     measure_text_width,
 )
 from .layout import (
+    MENU_SEPARATOR_H,
+    dropdown_menu,
     SCALE_CHAIN_SLOT,
     Rect,
     TimelineLayout,
     compute_layout,
     layer_block_heights,
     layer_drop_target,
+    layer_row_bottoms,
+    parent_box_rect,
+    pickwhip_rect,
     scale_chain_rect,
     value_field_layout,
     value_start_x,
@@ -232,6 +240,82 @@ def _draw_value_fields(layer: LayerItem, prop_name: str, lb: Rect, sub_y: float,
             draw_text(",", fx1, y_text, size=10, color=AETheme.TEXT_ACCENT)
 
 
+def _fit_text(text: str, max_width: float, size: int) -> str:
+    while text and measure_text_width(text, size) > max_width:
+        text = text[:-1]
+    return text
+
+
+def _draw_parent_cell(layer: LayerItem, lb: Rect, row_y: float, state) -> None:
+    """Pick whip icon and parent dropdown box of one layer row."""
+    icon = pickwhip_rect(lb.right, row_y)
+    active = layer.name in (state.whip_source, state.hovered_whip)
+    draw_icon_pickwhip(
+        icon.x + icon.w * 0.5, icon.y + icon.h * 0.5,
+        AETheme.TEXT_ACCENT if active else AETheme.TEXT_SECONDARY,
+    )
+    box = parent_box_rect(lb.right, row_y)
+    draw_rect(box.x, box.y, box.w, box.h, AETheme.BG_INPUT)
+    draw_rect_outline(box.x, box.y, box.w, box.h, AETheme.BORDER_SUBTLE)
+    label = f"{layer.parent_index}. {layer.parent_name}" if layer.parent_index else layer.parent_name
+    draw_text(_fit_text(label, box.w - 22.0, 10), box.x + 6.0, row_y + 6.0, size=10, color=AETheme.TEXT_SECONDARY)
+    draw_icon_chevron_down(box.right - 9.0, box.y + box.h * 0.5, AETheme.TEXT_SECONDARY)
+
+
+def _draw_pick_whip(layout: TimelineLayout, layers: list[LayerItem], settings) -> None:
+    """Blue line from the dragged pick whip icon to the pointer."""
+    state = get_runtime_state()
+    if state.whip_source is None:
+        return
+    lb = layout.layer_body
+    for layer, row_y in zip(layers, layer_row_bottoms(layers, lb.top + settings.scroll_y)):
+        if layer.name != state.whip_source:
+            continue
+        icon = pickwhip_rect(lb.right, row_y)
+        start_y = max(lb.y, min(lb.top, icon.y + icon.h * 0.5))  # stay attached when scrolled away
+        _set_scissor(layout.panel)
+        draw_aa_line(icon.x + icon.w * 0.5, start_y, state.whip_x, state.whip_y, AETheme.TEXT_ACCENT, width=1.6)
+        gpu.state.scissor_test_set(False)
+        return
+
+
+def parent_menu(context, region_w: float, region_h: float):
+    """(entries, geometry) of the open parent dropdown, or None when it is closed."""
+    state = get_runtime_state()
+    obj = context.scene.objects.get(state.menu_layer) if state.menu_layer else None
+    if obj is None:
+        return None
+    entries = parent_menu_entries(sort_by_stack_order(context.scene.objects), obj)
+    width = max(140.0, max(measure_text_width(label, 11) for label, _name, _on in entries) + 36.0)
+    anchor = Rect(*state.menu_anchor)
+    return entries, dropdown_menu(anchor, len(entries), width, region_w, region_h, state.menu_scroll)
+
+
+def _draw_parent_menu(context, region_w: float, region_h: float) -> None:
+    menu = parent_menu(context, region_w, region_h)
+    if menu is None:
+        return
+    entries, geo = menu
+    state = get_runtime_state()
+    obj = context.scene.objects.get(state.menu_layer)
+    current = obj.parent.name if obj.parent else ""
+    p = geo.panel
+    draw_rect(p.x, p.y, p.w, p.h, AETheme.BG_HEADER)
+    _set_scissor(p)
+    for index, ((label, name, enabled), item) in enumerate(zip(entries, geo.items)):
+        if enabled and state.menu_hover == index:
+            draw_rect(item.x, item.y, item.w, item.h, AETheme.BTN_ACTIVE)
+        if name == current:
+            draw_circle_filled(item.x + 11.0, item.y + item.h * 0.5, 2.5, AETheme.TEXT_PRIMARY)
+        color = AETheme.TEXT_PRIMARY if enabled else AETheme.TEXT_MUTED
+        draw_text(label, item.x + 22.0, item.y + 6.0, size=11, color=color)
+        if index == 0:
+            line_y = item.y - MENU_SEPARATOR_H * 0.5
+            draw_line(item.x + 6.0, line_y, item.right - 6.0, line_y, AETheme.BORDER_SUBTLE)
+    gpu.state.scissor_test_set(False)
+    draw_rect_outline(p.x, p.y, p.w, p.h, AETheme.BORDER_SUBTLE)
+
+
 def _draw_layers_and_tracks(
     context: bpy.types.Context,
     layout: TimelineLayout,
@@ -300,7 +384,7 @@ def _draw_layers_and_tracks(
 
             # Layer Name cell (bright light-gray pill when selected, matching AE reference)
             name_cell_x = lb.x + layout.col2_x
-            name_cell_right = (lb.right - 98.0) if lb.w > 280.0 else (lb.right - 6.0)
+            name_cell_right = (lb.right - AETheme.PARENT_COL_WIDTH - 6.0) if lb.w > 280.0 else (lb.right - 6.0)
             name_cell_w = max(20.0, name_cell_right - name_cell_x)
             # Selected only because a property was selected first -> white border, no fill
             border_only = layer.name in state.implicit_layers and layer.name not in state.selected_layers
@@ -312,13 +396,16 @@ def _draw_layers_and_tracks(
                 name_col = AETheme.TEXT_ON_SELECTED
             else:
                 name_col = AETheme.TEXT_PRIMARY if (layer.visible and in_range) else AETheme.TEXT_MUTED
+            if state.whip_target == layer.name:
+                # AE: outline and dim the layer the pick whip would connect to
+                draw_rect_outline(name_cell_x, row_y + 2.0, name_cell_w, AETheme.ROW_HEIGHT - 4.0, AETheme.TEXT_SECONDARY)
+                if not is_selected:
+                    name_col = AETheme.TEXT_SECONDARY
             draw_text(layer.name[:24], name_cell_x + 5.0, row_y + 6.0, size=11, color=name_col)
 
             # Parent & Link column
             if lb.w > 280.0:
-                draw_rect(lb.right - AETheme.PARENT_COL_WIDTH, row_y + 3.0, 84.0, AETheme.ROW_HEIGHT - 6.0, AETheme.BG_INPUT)
-                draw_rect_outline(lb.right - AETheme.PARENT_COL_WIDTH, row_y + 3.0, 84.0, AETheme.ROW_HEIGHT - 6.0, AETheme.BORDER_SUBTLE)
-                draw_text(layer.parent_name[:12], lb.right - AETheme.PARENT_COL_WIDTH + 6.0, row_y + 6.0, size=10, color=AETheme.TEXT_SECONDARY)
+                _draw_parent_cell(layer, lb, row_y, state)
             gpu.state.scissor_test_set(False)
 
             # Right Track Row + Draggable AE Duration Bar (vertical gradient when selected)
@@ -688,6 +775,8 @@ def draw_timeline_callback(context: bpy.types.Context) -> None:
 
         # Playhead / CTI
         _draw_playhead(context, layout, settings)
+        _draw_pick_whip(layout, layers, settings)
+        _draw_parent_menu(context, region.width, region.height)
     finally:
         gpu.state.scissor_test_set(False)
         gpu.state.blend_set("NONE")

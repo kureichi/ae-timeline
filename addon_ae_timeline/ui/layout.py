@@ -200,6 +200,71 @@ def hit_test_zone(px: float, py: float, layout: TimelineLayout) -> str:
     return "PANEL"
 
 
+def pickwhip_rect(layer_right: float, row_y: float) -> Rect:
+    """Hit box of the parent pick whip icon at the start of the Parent & Link column."""
+    return Rect(layer_right - AETheme.PARENT_COL_WIDTH, row_y + 2.0, 18.0, AETheme.ROW_HEIGHT - 4.0)
+
+
+def parent_box_rect(layer_right: float, row_y: float) -> Rect:
+    """Hit/draw box of the parent dropdown, right of the pick whip."""
+    x = pickwhip_rect(layer_right, row_y).right + 2.0
+    return Rect(x, row_y + 3.0, layer_right - x - 6.0, AETheme.ROW_HEIGHT - 6.0)
+
+
+MENU_ITEM_H = 20.0
+MENU_SEPARATOR_H = 7.0  # gap with a line below the "None" row
+MENU_PAD = 4.0
+
+
+@dataclass(frozen=True)
+class DropdownMenu:
+    """Geometry of the open parent dropdown."""
+
+    panel: Rect
+    items: tuple[Rect, ...]  # one per entry, already scrolled; may lie outside the panel
+    max_scroll: float
+
+    def item_at(self, px: float, py: float) -> int | None:
+        if not (self.panel.x <= px <= self.panel.right and self.panel.y + MENU_PAD <= py <= self.panel.top - MENU_PAD):
+            return None
+        return next((i for i, item in enumerate(self.items) if item.contains(px, py)), None)
+
+
+def dropdown_menu(anchor: Rect, count: int, width: float, region_w: float, region_h: float,
+                  scroll: float = 0.0) -> DropdownMenu:
+    """Place a menu below ``anchor``, or above it when there is more room there.
+
+    It never covers ``anchor``: releasing the click that opened it must not pick an entry.
+    """
+    content = count * MENU_ITEM_H + (MENU_SEPARATOR_H if count > 1 else 0.0) + MENU_PAD * 2
+    below = anchor.y - 4.0
+    above = region_h - anchor.top - 4.0
+    opens_down = content <= below or below >= above
+    height = max(0.0, min(content, below if opens_down else above))
+    x = max(0.0, min(anchor.x, region_w - width))
+    y = anchor.y - 2.0 - height if opens_down else anchor.top + 2.0
+    panel = Rect(x, y, width, height)
+    max_scroll = max(0.0, content - height)
+    cursor = panel.top - MENU_PAD + max(0.0, min(scroll, max_scroll))
+    items = []
+    for index in range(count):
+        cursor -= MENU_ITEM_H
+        items.append(Rect(x, cursor, width, MENU_ITEM_H))
+        if index == 0:
+            cursor -= MENU_SEPARATOR_H
+    return DropdownMenu(panel, tuple(items), max_scroll)
+
+
+def layer_row_bottoms(layers, first_top: float) -> list[float]:
+    """Bottom y of every layer's own row, listed top to bottom starting at ``first_top``."""
+    bottoms: list[float] = []
+    y = first_top
+    for height in layer_block_heights(layers):
+        bottoms.append(y - AETheme.ROW_HEIGHT)
+        y -= height
+    return bottoms
+
+
 def layer_drop_target(my: float, block_heights, first_top: float) -> tuple[int, float]:
     """Gap where dragged layers would be dropped: (insert index, y of that gap).
 

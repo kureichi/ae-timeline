@@ -24,6 +24,7 @@ from addon_ae_timeline.core.time_math import (
     visible_frame_range,
     x_to_frame,
 )
+from addon_ae_timeline.ui.theme import AETheme
 from addon_ae_timeline.ui.layout import (
     bar_hit_mode,
     compute_layout,
@@ -182,7 +183,7 @@ class TestResizableColumns(unittest.TestCase):
 
 class TestValuePlacement(unittest.TestCase):
     def test_values_start_after_the_divider(self) -> None:
-        self.assertEqual(value_start_x(460.0, 40.0), 460.0 - 95.0 + 6.0)
+        self.assertEqual(value_start_x(460.0, 40.0), 460.0 - AETheme.PARENT_COL_WIDTH - 3.0 + 6.0)
 
     def test_long_values_slide_left_to_fit(self) -> None:
         self.assertEqual(value_start_x(460.0, 120.0), 460.0 - 120.0 - 6.0)

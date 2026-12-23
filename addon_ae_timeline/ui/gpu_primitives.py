@@ -284,6 +284,22 @@ def draw_icon_graph_auto_height(cx: float, cy: float, active: bool) -> None:
     draw_poly_filled(((ax - 2.6, cy - 2.6), (ax + 2.6, cy - 2.6), (ax, cy - 6.2)), col)
 
 
+def draw_icon_pickwhip(cx: float, cy: float, color: RGBA) -> None:
+    """The spiral "rope" icon of After Effects' parent pick whip."""
+    turns, steps = 2.25, 40
+    points = []
+    for i in range(steps + 1):
+        t = i / steps
+        angle = t * turns * math.tau
+        radius = 1.0 + 4.8 * t
+        points.append((cx + math.cos(angle) * radius, cy + math.sin(angle) * radius))
+    draw_aa_polyline(points, color, width=1.2)
+
+
+def draw_icon_chevron_down(cx: float, cy: float, color: RGBA) -> None:
+    draw_aa_polyline(((cx - 3.5, cy + 1.75), (cx, cy - 1.75), (cx + 3.5, cy + 1.75)), color, width=1.3)
+
+
 def draw_icon_search(cx: float, cy: float, color: RGBA) -> None:
     """Draw a magnifying glass icon."""
     pts = []
