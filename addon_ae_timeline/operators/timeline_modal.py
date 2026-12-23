@@ -77,7 +77,7 @@ from ..ui.layout import (
     scale_chain_rect,
     value_field_layout,
 )
-from ..ui.renderer import draw_timeline_callback
+from ..ui.renderer import draw_timeline_callback, parent_menu
 from ..ui.theme import AETheme
 
 _ADDON_KEYMAPS: list[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem]] = []
@@ -238,6 +238,10 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                         state.edit_text += "." if event.unicode == "," else event.unicode
                     _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
+
+        # The open parent dropdown takes all input until it is closed
+        if state.menu_layer is not None and not event.type.startswith("TIMER"):
+            return self._parent_menu_event(context, event, mx, my)
 
         # The cursor follows the active drag (and returns to normal when it ends) instead of
         # keeping whatever hover cursor was set before the drag started.
@@ -950,31 +954,62 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                     state.whip_target = layer.name
                 return
 
-    def _open_parent_menu(self, context: bpy.types.Context, layer_name: str) -> None:
-        """Dropdown with "None" and every layer, the current parent marked (After Effects)."""
-        obj = context.scene.objects.get(layer_name)
-        if obj is None:
-            return
-        parent_name = obj.parent.name if obj.parent else ""
-        entries = [
-            (f"{number}. {other.name}", other.name, not is_same_or_descendant(other, obj))
-            for number, other in enumerate(sort_by_stack_order(context.scene.objects), start=1)
-        ]
+    def _open_parent_menu(self, context, layout, scroll_y: float, layer_name: str) -> None:
+        """Open the parent dropdown under the box of ``layer_name``."""
+        state = get_runtime_state()
+        layers = collect_scene_layers(context, state.expanded_layers, state.selected_layers, state.visible_props)
+        lb = layout.layer_body
+        for layer, row_y in zip(layers, layer_row_bottoms(layers, lb.top + scroll_y)):
+            if layer.name == layer_name:
+                box = parent_box_rect(lb.right, row_y)
+                state.close_parent_menu()
+                state.menu_layer = layer_name
+                state.menu_anchor = (box.x, box.y, box.w, box.h)
+                state.hovered_whip = None
+                self._set_cursor(context, "")
+                return
 
-        def draw(menu, _context) -> None:
-            column = menu.layout.column()
-            for index, (label, name, enabled) in enumerate([("None", "", True), *entries]):
-                if index == 1:
-                    column.separator()
-                row = column.row()
-                row.enabled = enabled
-                op = row.operator(
-                    "ae_timeline.set_parent", text=label, icon="DOT" if name == parent_name else "BLANK1"
-                )
-                op.layer_name = layer_name
-                op.parent_name = name
+    def _parent_menu_event(self, context, event, mx: float, my: float) -> set[str]:
+        """Input while the dropdown is open.
 
-        context.window_manager.popup_menu(draw, title="Parent & Link")
+        An entry is picked by clicking it, or by pressing on the box and releasing on the entry.
+        Clicking anywhere else, Esc or a right click closes the dropdown.
+        """
+        state = get_runtime_state()
+        region = context.region
+        menu = parent_menu(context, region.width, region.height)
+        if menu is None:  # the layer no longer exists
+            state.close_parent_menu()
+            return {"PASS_THROUGH"}
+        entries, geo = menu
+        index = geo.item_at(mx, my)
+
+        if event.type in {"MOUSEMOVE", "INBETWEEN_MOUSEMOVE"}:
+            if index != state.menu_hover:
+                state.menu_hover = index
+                _tag_redraw_view3d(context)
+        elif event.type in {"WHEELUPMOUSE", "WHEELDOWNMOUSE"}:
+            step = -40.0 if event.type == "WHEELUPMOUSE" else 40.0
+            state.menu_scroll = clamp(state.menu_scroll + step, 0.0, geo.max_scroll)
+            _tag_redraw_view3d(context)
+        elif event.type == "LEFTMOUSE" and event.value in {"PRESS", "RELEASE"}:
+            if index is not None:
+                _label, name, enabled = entries[index]
+                if enabled:
+                    source = state.menu_layer
+                    state.close_parent_menu()
+                    if _change_parent(context, source, name or None):
+                        self._undo_push("AE Timeline: Parent Layers")
+                    _tag_redraw_view3d(context)
+            elif event.value == "PRESS" and not geo.panel.contains(mx, my):
+                state.close_parent_menu()
+                _tag_redraw_view3d(context)
+                if not (0.0 <= mx <= region.width and 0.0 <= my <= region.height):
+                    return {"PASS_THROUGH"}  # a click in another editor still works
+        elif event.type in {"ESC", "RIGHTMOUSE"} and event.value == "PRESS":
+            state.close_parent_menu()
+            _tag_redraw_view3d(context)
+        return {"RUNNING_MODAL"}
 
     def _undo_push(self, message: str) -> None:
         try:
@@ -1462,7 +1497,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 return
             box = parent_box_rect(lb.right, 0.0)
             if box.x <= mx <= box.right:
-                self._open_parent_menu(context, layer_name)
+                self._open_parent_menu(context, layout, scroll_y, layer_name)
                 return
 
         # Layer Name cell (matches AE: clicking the Layer Name selects the layer)

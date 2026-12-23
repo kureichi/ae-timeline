@@ -9,8 +9,14 @@ from types import SimpleNamespace as NS
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from addon_ae_timeline.core.parenting import is_same_or_descendant, parent_targets
-from addon_ae_timeline.ui.layout import layer_row_bottoms, parent_box_rect, pickwhip_rect
+from addon_ae_timeline.core.parenting import is_same_or_descendant, parent_menu_entries, parent_targets
+from addon_ae_timeline.ui.layout import (
+    Rect,
+    dropdown_menu,
+    layer_row_bottoms,
+    parent_box_rect,
+    pickwhip_rect,
+)
 from addon_ae_timeline.ui.theme import AETheme
 
 ORDER = ["E", "D", "C", "B", "A"]
@@ -30,6 +36,30 @@ class TestParentTargets(unittest.TestCase):
         self.assertTrue(is_same_or_descendant(root, root))
         self.assertTrue(is_same_or_descendant(grandchild, root))
         self.assertFalse(is_same_or_descendant(root, grandchild))
+
+
+class TestParentMenu(unittest.TestCase):
+    def test_entries_disable_the_layer_and_its_children(self) -> None:
+        root = NS(name="Root", parent=None)
+        child = NS(name="Child", parent=root)
+        self.assertEqual(
+            parent_menu_entries([child, root], root),
+            [("None", "", True), ("1. Child", "Child", False), ("2. Root", "Root", False)],
+        )
+
+    def test_menu_never_covers_its_box(self) -> None:
+        for anchor_y in (20.0, 200.0, 500.0):
+            anchor = Rect(100.0, anchor_y, 80.0, 16.0)
+            panel = dropdown_menu(anchor, 60, 150.0, 800.0, 600.0).panel
+            self.assertTrue(panel.top < anchor.y or panel.y > anchor.top)
+            self.assertGreaterEqual(panel.y, 0.0)
+            self.assertLessEqual(panel.top, 600.0)
+
+    def test_scrolling_reaches_the_last_entry(self) -> None:
+        anchor = Rect(100.0, 300.0, 80.0, 16.0)
+        menu = dropdown_menu(anchor, 60, 150.0, 800.0, 600.0, scroll=1e6)
+        last = menu.items[-1]
+        self.assertEqual(menu.item_at(last.x + 5.0, last.y + 5.0), 59)
 
 
 class TestParentColumn(unittest.TestCase):

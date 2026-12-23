@@ -37,6 +37,19 @@ def parent_targets(source: str, selected: set[str], order: list[str]) -> list[st
     return [name for name in order if name in names]
 
 
+def parent_menu_entries(ordered, obj) -> list[tuple[str, str, bool]]:
+    """Dropdown rows (label, parent name, enabled) for ``obj``; an empty name means "None".
+
+    ``ordered`` are the layers top first. The layer itself and its children are disabled.
+    """
+    entries = [("None", "", True)]
+    entries.extend(
+        (f"{number}. {other.name}", other.name, not is_same_or_descendant(other, obj))
+        for number, other in enumerate(ordered, start=1)
+    )
+    return entries
+
+
 def set_layer_parents(scene, names: list[str], parent_name: str | None) -> list[str]:
     """Parent the layers to ``parent_name`` (None = no parent). Returns the layers that changed.
 

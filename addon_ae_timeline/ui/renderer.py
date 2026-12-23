@@ -19,7 +19,8 @@ from ..core.graph_model import (
     shown_properties,
 )
 from ..core.keyframe_model import PROP_SPECS, format_value_components
-from ..core.layer_model import LayerItem, collect_scene_layers
+from ..core.layer_model import LayerItem, collect_scene_layers, sort_by_stack_order
+from ..core.parenting import parent_menu_entries
 from ..core.state import get_runtime_state
 from ..core.time_math import (
     compute_ruler_step,
@@ -54,6 +55,8 @@ from .gpu_primitives import (
     measure_text_width,
 )
 from .layout import (
+    MENU_SEPARATOR_H,
+    dropdown_menu,
     SCALE_CHAIN_SLOT,
     Rect,
     TimelineLayout,
@@ -274,6 +277,43 @@ def _draw_pick_whip(layout: TimelineLayout, layers: list[LayerItem], settings) -
         draw_aa_line(icon.x + icon.w * 0.5, start_y, state.whip_x, state.whip_y, AETheme.TEXT_ACCENT, width=1.6)
         gpu.state.scissor_test_set(False)
         return
+
+
+def parent_menu(context, region_w: float, region_h: float):
+    """(entries, geometry) of the open parent dropdown, or None when it is closed."""
+    state = get_runtime_state()
+    obj = context.scene.objects.get(state.menu_layer) if state.menu_layer else None
+    if obj is None:
+        return None
+    entries = parent_menu_entries(sort_by_stack_order(context.scene.objects), obj)
+    width = max(140.0, max(measure_text_width(label, 11) for label, _name, _on in entries) + 36.0)
+    anchor = Rect(*state.menu_anchor)
+    return entries, dropdown_menu(anchor, len(entries), width, region_w, region_h, state.menu_scroll)
+
+
+def _draw_parent_menu(context, region_w: float, region_h: float) -> None:
+    menu = parent_menu(context, region_w, region_h)
+    if menu is None:
+        return
+    entries, geo = menu
+    state = get_runtime_state()
+    obj = context.scene.objects.get(state.menu_layer)
+    current = obj.parent.name if obj.parent else ""
+    p = geo.panel
+    draw_rect(p.x, p.y, p.w, p.h, AETheme.BG_HEADER)
+    _set_scissor(p)
+    for index, ((label, name, enabled), item) in enumerate(zip(entries, geo.items)):
+        if enabled and state.menu_hover == index:
+            draw_rect(item.x, item.y, item.w, item.h, AETheme.BTN_ACTIVE)
+        if name == current:
+            draw_circle_filled(item.x + 11.0, item.y + item.h * 0.5, 2.5, AETheme.TEXT_PRIMARY)
+        color = AETheme.TEXT_PRIMARY if enabled else AETheme.TEXT_MUTED
+        draw_text(label, item.x + 22.0, item.y + 6.0, size=11, color=color)
+        if index == 0:
+            line_y = item.y - MENU_SEPARATOR_H * 0.5
+            draw_line(item.x + 6.0, line_y, item.right - 6.0, line_y, AETheme.BORDER_SUBTLE)
+    gpu.state.scissor_test_set(False)
+    draw_rect_outline(p.x, p.y, p.w, p.h, AETheme.BORDER_SUBTLE)
 
 
 def _draw_layers_and_tracks(
@@ -736,6 +776,7 @@ def draw_timeline_callback(context: bpy.types.Context) -> None:
         # Playhead / CTI
         _draw_playhead(context, layout, settings)
         _draw_pick_whip(layout, layers, settings)
+        _draw_parent_menu(context, region.width, region.height)
     finally:
         gpu.state.scissor_test_set(False)
         gpu.state.blend_set("NONE")
