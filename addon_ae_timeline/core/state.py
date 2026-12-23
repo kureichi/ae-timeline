@@ -82,6 +82,7 @@ class TimelineRuntimeState:
     expanded_layers: set[str] = field(default_factory=set)
     visible_props: dict[str, tuple[str, ...]] = field(default_factory=dict)
     selected_layers: set[str] = field(default_factory=set)
+    selection_anchor: str | None = None  # layer clicked last without Shift; start of a Shift range
     selected_keyframes: set[tuple[str, str, int]] = field(default_factory=set)
     selected_props: set[tuple[str, str]] = field(default_factory=set)
     # Layers that became selected only because one of their properties was selected first.

@@ -154,6 +154,21 @@ def apply_stack_order(scene, names: list[str]) -> None:
             obj.ae_timeline.stack_order = position
 
 
+def layer_range_names(names: list[str], anchor: str, target: str) -> list[str]:
+    """Return every layer from ``anchor`` to ``target`` (inclusive) in the given timeline order.
+
+    The result follows the order of ``names`` regardless of which end was clicked first. Returns an
+    empty list when either layer is not in ``names``.
+    """
+    if anchor not in names or target not in names:
+        return []
+    start = names.index(anchor)
+    end = names.index(target)
+    if start > end:
+        start, end = end, start
+    return names[start : end + 1]
+
+
 def move_layer_bars(scene, targets: dict[str, tuple[int, int]], delta: int, step: int) -> set[str]:
     """Move several layers' duration bars together.
 
