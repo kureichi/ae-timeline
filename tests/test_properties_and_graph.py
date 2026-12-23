@@ -220,6 +220,12 @@ class TestGraphEditorUx(unittest.TestCase):
         vmin, vmax = gm.zoom_manual_view(base, 1e-9, 0.5, fit=base)
         self.assertAlmostEqual(vmax - vmin, 10.0 * gm.GRAPH_MAX_SPAN_FACTOR)
 
+    def test_manual_pan_shifts_the_value_range(self) -> None:
+        base = gm.GraphView(0.0, 10.0)
+        self.assertEqual(gm.pan_manual_view(base, 0.25), (2.5, 12.5))
+        self.assertEqual(gm.pan_manual_view(base, -0.5), (-5.0, 5.0))
+        self.assertAlmostEqual(gm.pan_manual_view(base, 0.25)[1] - gm.pan_manual_view(base, 0.25)[0], base.span)
+
     def test_auto_height_ignores_manual_range(self) -> None:
         ch = gm.collect_graph_channels(self.scene, [("Cube", "Position")], self.selected, 0, 12, 10.0)
         self.assertEqual(gm.resolve_view(ch, None, None).span, gm.compute_graph_view(ch).span)

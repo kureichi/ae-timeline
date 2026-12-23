@@ -22,6 +22,7 @@ from ..core.graph_model import (
     hit_handle,
     hit_key,
     insert_key_on_curve,
+    pan_manual_view,
     plot_area,
     point_in_box,
     resolve_view,
@@ -577,6 +578,12 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
 
             # The graph editor has its own vertical navigation; never scroll the sidebar from it
             if settings.show_graph_editor and zone == "TRACK_BODY":
+                if not state.graph_auto_height:
+                    g = self._graph_context(context, layout, settings)
+                    if g.channels:
+                        delta = direction * 22.0 / max(1.0, g.plot_h)
+                        state.graph_manual_view = pan_manual_view(g.view, delta)
+                        _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
             settings.scroll_y = max(0.0, settings.scroll_y - direction * 22.0)
