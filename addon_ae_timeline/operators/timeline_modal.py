@@ -48,7 +48,7 @@ from ..core.keyframe_model import (
     set_property_value,
     shift_object_keyframes,
 )
-from ..core.layer_model import TRANSFORM_PROPERTIES, collect_scene_layers
+from ..core.layer_model import TRANSFORM_PROPERTIES, collect_scene_layers, move_layer_bars
 from ..core.state import get_runtime_state
 from ..core.time_math import clamp, frame_to_x, x_to_frame
 from ..properties.timeline_props import ensure_object_ae_range, sync_scene_layer_visibility
@@ -295,28 +295,27 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
 
         if state.drag_bar_layer is not None:
             if event.type == "MOUSEMOVE":
-                obj = scene.objects.get(state.drag_bar_layer)
-                if obj is not None:
-                    delta_frames = int(round((mx - state.drag_start_x) / max(0.001, settings.pixels_per_frame)))
-                    ae = obj.ae_timeline
-                    if state.drag_bar_mode == "MOVE":
-                        ae.frame_in = state.drag_initial_frame_in + delta_frames
-                        ae.frame_out = state.drag_initial_frame_out + delta_frames
-                        # The layer's keyframes travel with the bar
-                        step = delta_frames - state.drag_bar_last_delta
-                        if step != 0:
-                            shift_object_keyframes(obj, step)
-                            state.selected_keyframes = {
-                                (ln, pn, fr + step if ln == obj.name else fr)
-                                for ln, pn, fr in state.selected_keyframes
-                            }
-                            state.drag_bar_last_delta = delta_frames
-                            scene.frame_set(scene.frame_current)
-                    elif state.drag_bar_mode == "TRIM_IN":
-                        ae.frame_in = min(state.drag_initial_frame_out, state.drag_initial_frame_in + delta_frames)
-                    elif state.drag_bar_mode == "TRIM_OUT":
-                        ae.frame_out = max(state.drag_initial_frame_in, state.drag_initial_frame_out + delta_frames)
-                    sync_scene_layer_visibility(scene)
+                delta_frames = int(round((mx - state.drag_start_x) / max(0.001, settings.pixels_per_frame)))
+                if state.drag_bar_mode == "MOVE":
+                    # Every selected layer travels together, keyframes included
+                    step = delta_frames - state.drag_bar_last_delta
+                    moved_names = move_layer_bars(scene, state.drag_bar_targets, delta_frames, step)
+                    if step != 0:
+                        state.selected_keyframes = {
+                            (ln, pn, fr + step if ln in moved_names else fr)
+                            for ln, pn, fr in state.selected_keyframes
+                        }
+                        state.drag_bar_last_delta = delta_frames
+                        scene.frame_set(scene.frame_current)
+                else:
+                    obj = scene.objects.get(state.drag_bar_layer)
+                    if obj is not None:
+                        ae = obj.ae_timeline
+                        if state.drag_bar_mode == "TRIM_IN":
+                            ae.frame_in = min(state.drag_initial_frame_out, state.drag_initial_frame_in + delta_frames)
+                        elif state.drag_bar_mode == "TRIM_OUT":
+                            ae.frame_out = max(state.drag_initial_frame_in, state.drag_initial_frame_out + delta_frames)
+                sync_scene_layer_visibility(scene)
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
             if event.type == "LEFTMOUSE" and event.value == "RELEASE":
@@ -325,6 +324,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 state.drag_bar_layer = None
                 state.drag_bar_mode = None
                 state.drag_bar_last_delta = 0
+                state.drag_bar_targets = {}
                 return {"RUNNING_MODAL"}
 
         if state.is_panning:
@@ -1311,7 +1311,14 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
 
         bar_mode = bar_hit_mode(mx, bar_x1, bar_x2)
         if bar_mode is not None:
-            self._select_layer_object(context, obj, additive=event.shift)
+            # Grabbing a bar of an already selected layer keeps the whole selection so the group moves together
+            if event.shift or not self._layer_is_explicit(obj):
+                self._select_layer_object(context, obj, additive=event.shift)
+            state.drag_bar_targets = {}
+            if bar_mode == "MOVE":
+                for target in context.scene.objects:
+                    if target.name == layer_name or self._layer_is_explicit(target):
+                        state.drag_bar_targets[target.name] = ensure_object_ae_range(target, context.scene)
             state.drag_bar_layer = layer_name
             state.drag_start_x = mx
             state.drag_initial_frame_in = frame_in

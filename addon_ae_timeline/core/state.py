@@ -57,6 +57,7 @@ class TimelineRuntimeState:
     drag_initial_frame_in: int = 1
     drag_initial_frame_out: int = 250
     drag_bar_last_delta: int = 0  # frames the layer's keyframes already followed
+    drag_bar_targets: dict[str, tuple[int, int]] = field(default_factory=dict)  # layer -> initial (in, out) of every layer moved together
 
     # Keyframe drag state
     drag_kf_last_delta: int = 0
@@ -109,6 +110,7 @@ class TimelineRuntimeState:
         self.drag_bar_layer = None
         self.drag_bar_mode = None
         self.drag_bar_last_delta = 0
+        self.drag_bar_targets = {}
         self.hovered_zone = "NONE"
         self.hovered_layer_name = None
 

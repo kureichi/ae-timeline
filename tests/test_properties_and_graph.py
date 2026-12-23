@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from addon_ae_timeline.core import graph_model as gm
 from addon_ae_timeline.core import keyframe_model as km
+from addon_ae_timeline.core.layer_model import move_layer_bars
 from addon_ae_timeline.ui.layout import value_field_spans
 
 
@@ -317,6 +318,38 @@ class TestCurveKeyframe(unittest.TestCase):
     def test_insert_key_skips_existing_frame(self) -> None:
         self.assertFalse(gm.insert_key_on_curve(self.scene, "Cube", "Position", 1))
         self.assertEqual(len(self.obj.fcurves[0].keyframe_points), 2)
+
+
+class TestMultiLayerMove(unittest.TestCase):
+    def _scene(self):
+        a, b = _Obj(), _Obj()
+        a.name, b.name = "A", "B"
+        for o, (fi, fo) in ((a, (0, 10)), (b, (5, 20))):
+            o.ae_timeline = NS(frame_in=fi, frame_out=fo)
+        scene = NS(objects=NS(get=lambda n: {"A": a, "B": b}.get(n)))
+        return scene, a, b
+
+    def test_all_selected_layers_move_by_same_delta(self) -> None:
+        scene, a, b = self._scene()
+        moved = move_layer_bars(scene, {"A": (0, 10), "B": (5, 20)}, 7, 7)
+        self.assertEqual(moved, {"A", "B"})
+        self.assertEqual((a.ae_timeline.frame_in, a.ae_timeline.frame_out), (7, 17))
+        self.assertEqual((b.ae_timeline.frame_in, b.ae_timeline.frame_out), (12, 27))
+
+    def test_keyframes_of_every_layer_follow(self) -> None:
+        scene, a, b = self._scene()
+        move_layer_bars(scene, {"A": (0, 10), "B": (5, 20)}, 3, 3)
+        for o in (a, b):
+            self.assertEqual([k.co.x for k in o.fcurves[0].keyframe_points], [4.0, 12.0])
+
+    def test_no_key_shift_without_a_step(self) -> None:
+        scene, a, _b = self._scene()
+        self.assertEqual(move_layer_bars(scene, {"A": (0, 10)}, 3, 0), set())
+        self.assertEqual([k.co.x for k in a.fcurves[0].keyframe_points], [1.0, 9.0])
+
+    def test_unknown_layer_is_skipped(self) -> None:
+        scene, _a, _b = self._scene()
+        self.assertEqual(move_layer_bars(scene, {"Gone": (0, 1)}, 1, 1), set())
 
 
 class TestAntiAliasGeometry(unittest.TestCase):
