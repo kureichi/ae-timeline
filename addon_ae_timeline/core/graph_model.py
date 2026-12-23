@@ -194,6 +194,15 @@ def zoom_manual_view(
     return vmin, vmin + new_span
 
 
+def pan_manual_view(current: GraphView, delta: float) -> tuple[float, float]:
+    """Scroll the value axis by ``delta`` spans (positive moves the view up / shows higher values).
+
+    Returns the new (vmin, vmax) without changing the zoom span.
+    """
+    shift = current.span * delta
+    return current.vmin + shift, current.vmax + shift
+
+
 def nice_grid_values(vmin: float, vmax: float, target: int = 5) -> list[float]:
     """Round horizontal grid line values inside [vmin, vmax]."""
     span = vmax - vmin
