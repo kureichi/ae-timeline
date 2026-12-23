@@ -34,9 +34,6 @@ Key features to be implemented:
     - Bad: `fix(graph): handle clamp fixed` / `fix(graph): handles limit`
   - Split commits per feature/fix so descriptions do not pile up in one commit.
 - **Pull Requests**: never push directly to `main`. Use one branch and one pull request per feature/fix.
-- **Communication Style**:
-  - Bahasa Indonesia dalam percakapan.
-  - Gunakan panggilan "Aku/Kamu".
 - **Code Cleanliness**:
   - Proper separation of concerns (UI drawing separated from business logic).
   - Safe GPU resource cleanup in draw handlers and modal operators.
