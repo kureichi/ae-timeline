@@ -15,6 +15,7 @@ from addon_ae_timeline.core.time_math import (
     compute_ruler_step,
     format_timecode,
     frame_to_x,
+    playhead_frames,
     visible_frame_range,
     x_to_frame,
 )
@@ -47,6 +48,14 @@ class TestTimeMath(unittest.TestCase):
         major_zoomed_out, sub_out = compute_ruler_step(2.0)
         self.assertGreater(major_zoomed_out, major_zoomed_in)
         self.assertGreaterEqual(sub_out, 1)
+
+    def test_playhead_frames(self) -> None:
+        # Playing: the CTI holds at the start frame, the preview line follows the current frame
+        self.assertEqual(playhead_frames(30, 10, True), (10, 30))
+        # Stopped: the CTI is at the current frame and there is no preview line
+        self.assertEqual(playhead_frames(30, 10, False), (30, None))
+        # Playback whose start was never seen falls back to a normal CTI
+        self.assertEqual(playhead_frames(30, None, True), (30, None))
 
     def test_format_timecode(self) -> None:
         self.assertEqual(format_timecode(0, 24.0), "00:00:00:00")
