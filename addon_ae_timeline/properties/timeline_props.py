@@ -28,6 +28,12 @@ class AETimelineObjectSettings(bpy.types.PropertyGroup):
         description="Show Position as independent X / Y / Z Position properties (After Effects)",
         default=False,
     )
+    stack_order: IntProperty(
+        name="Stack Order",
+        description="Position of the layer in the timeline stack (0 = never reordered, listed on top)",
+        default=0,
+        min=0,
+    )
     frame_in: IntProperty(
         name="In Frame",
         description="Start frame where this layer becomes visible",

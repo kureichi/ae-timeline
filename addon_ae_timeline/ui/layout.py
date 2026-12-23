@@ -200,6 +200,28 @@ def hit_test_zone(px: float, py: float, layout: TimelineLayout) -> str:
     return "PANEL"
 
 
+def layer_drop_target(my: float, block_heights, first_top: float) -> tuple[int, float]:
+    """Gap where dragged layers would be dropped: (insert index, y of that gap).
+
+    ``block_heights`` is the height of every layer including its expanded property rows, listed top
+    to bottom starting at ``first_top``. The upper half of a block drops above it, the lower half below.
+    """
+    y = first_top
+    for index, height in enumerate(block_heights):
+        if my > y - height * 0.5:
+            return index, y
+        y -= height
+    return len(block_heights), y
+
+
+def layer_block_heights(layers) -> list[float]:
+    """Pixel height of each layer row together with its visible property rows."""
+    return [
+        AETheme.ROW_HEIGHT + (AETheme.SUB_ROW_HEIGHT * len(layer.properties) if layer.expanded else 0.0)
+        for layer in layers
+    ]
+
+
 # Blender window cursor names (``Window.cursor_set``) for resizable zones.
 _ZONE_CURSORS: dict[str, str] = {
     "SPLITTER": "MOVE_X",

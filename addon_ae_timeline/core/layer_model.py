@@ -88,7 +88,7 @@ def collect_scene_layers(
     active_obj = getattr(context, "active_object", None)
 
     layers: list[LayerItem] = []
-    for idx, obj in enumerate(scene.objects, start=1):
+    for idx, obj in enumerate(sort_by_stack_order(scene.objects), start=1):
         frame_in, frame_out = ensure_object_ae_range(obj, scene)
         ae = obj.ae_timeline
         rot = obj.rotation_euler
@@ -123,6 +123,35 @@ def collect_scene_layers(
             )
         )
     return layers
+
+
+def sort_by_stack_order(objects) -> list:
+    """Objects in timeline order, top layer first.
+
+    The sort is stable: objects that were never reordered (order 0, e.g. newly added ones) keep the
+    scene's order and sit on top, like new layers in After Effects.
+    """
+    return sorted(objects, key=lambda obj: obj.ae_timeline.stack_order)
+
+
+def reorder_names(names: list[str], moving: set[str], insert_at: int) -> list[str]:
+    """Move the ``moving`` layers into the gap before ``names[insert_at]``.
+
+    ``insert_at`` is counted in the current list (``len(names)`` = below the last layer). The moved
+    layers end up next to each other and keep their relative order, even if they were apart.
+    """
+    block = [name for name in names if name in moving]
+    rest = [name for name in names if name not in moving]
+    at = sum(1 for name in names[:insert_at] if name not in moving)
+    return rest[:at] + block + rest[at:]
+
+
+def apply_stack_order(scene, names: list[str]) -> None:
+    """Store the stack order (top layer first) on the objects so it is saved with the .blend."""
+    for position, name in enumerate(names, start=1):
+        obj = scene.objects.get(name)
+        if obj is not None:
+            obj.ae_timeline.stack_order = position
 
 
 def move_layer_bars(scene, targets: dict[str, tuple[int, int]], delta: int, step: int) -> set[str]:

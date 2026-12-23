@@ -55,6 +55,8 @@ from .layout import (
     Rect,
     TimelineLayout,
     compute_layout,
+    layer_block_heights,
+    layer_drop_target,
     scale_chain_rect,
     value_field_layout,
     value_start_x,
@@ -401,6 +403,17 @@ def _draw_layers_and_tracks(
                 gpu.state.scissor_test_set(False)
 
 
+def _draw_layer_drop_line(layout: TimelineLayout, layers: list[LayerItem], settings) -> None:
+    """Insertion line shown while layers are dragged to a new place in the stack."""
+    state = get_runtime_state()
+    if not state.layer_drag_moved:
+        return
+    lb = layout.layer_body
+    _index, gap_y = layer_drop_target(state.layer_drag_y, layer_block_heights(layers), lb.top + settings.scroll_y)
+    gap_y = max(lb.y + 1.0, min(lb.top - 1.0, gap_y))  # stay visible when the gap is scrolled away
+    draw_line(lb.x, gap_y, lb.right, gap_y, AETheme.TEXT_ACCENT, width=2.0)
+
+
 def _draw_footer(layout: TimelineLayout, settings) -> None:
     fl = layout.footer_left
     fr = layout.footer_right
@@ -636,6 +649,7 @@ def draw_timeline_callback(context: bpy.types.Context) -> None:
         _draw_layer_header(layout)
         _draw_work_area_and_ruler(context, layout, settings)
         _draw_layers_and_tracks(context, layout, layers, settings)
+        _draw_layer_drop_line(layout, layers, settings)
         if settings.show_graph_editor:
             _draw_graph_editor(context, layout, settings)
         _draw_footer(layout, settings)
