@@ -71,3 +71,13 @@ def visible_frame_range(
     start = math.floor(x_to_frame(track_left_x, track_left_x, scroll_x, pixels_per_frame))
     end = math.ceil(x_to_frame(track_left_x + track_width, track_left_x, scroll_x, pixels_per_frame))
     return start, end
+
+
+def playhead_frames(current: int, play_start: int | None, is_playing: bool) -> tuple[int, int | None]:
+    """Return ``(cti_frame, preview_frame)`` for the blue CTI and the red playback line.
+
+    While playing, the CTI stays where playback started and only the preview line advances.
+    """
+    if is_playing and play_start is not None:
+        return play_start, current
+    return current, None

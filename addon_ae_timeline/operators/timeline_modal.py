@@ -116,6 +116,24 @@ def remove_draw_handler() -> None:
         state.draw_handler = None
 
 
+@bpy.app.handlers.persistent
+def _on_playback_start(scene: bpy.types.Scene, depsgraph=None) -> None:
+    get_runtime_state().play_start_frame = int(scene.frame_current)
+
+
+@bpy.app.handlers.persistent
+def _on_playback_stop(scene: bpy.types.Scene, depsgraph=None) -> None:
+    get_runtime_state().play_start_frame = None
+    _tag_redraw_view3d(bpy.context)
+
+
+def _playback_handlers():
+    return (
+        (bpy.app.handlers.animation_playback_pre, _on_playback_start),
+        (bpy.app.handlers.animation_playback_post, _on_playback_stop),
+    )
+
+
 def _tag_redraw_view3d(context: bpy.types.Context) -> None:
     if context.screen is None:
         return
@@ -485,6 +503,17 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
+        # During playback a click anywhere on the time side pauses and moves the CTI there
+        if (
+            event.type == "LEFTMOUSE"
+            and event.value == "PRESS"
+            and zone in {"RULER", "WORK_AREA", "TRACK_BODY"}
+            and context.screen.is_animation_playing
+        ):
+            bpy.ops.screen.animation_cancel(restore_frame=False)
+            self._begin_scrub(context, layout, settings, mx)
+            return {"RUNNING_MODAL"}
+
         # Graph editor: Ctrl + Left Click on a graph line adds a keyframe there
         if (
             event.type == "LEFTMOUSE"
@@ -591,11 +620,7 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 return {"RUNNING_MODAL"}
 
             if zone in {"RULER", "WORK_AREA"}:
-                state.is_scrubbing = True
-                frame = max(0, int(round(x_to_frame(mx, layout.ruler.x, settings.scroll_x, settings.pixels_per_frame))))
-                scene.frame_set(frame)
-                sync_scene_layer_visibility(scene)
-                _tag_redraw_view3d(context)
+                self._begin_scrub(context, layout, settings, mx)
                 return {"RUNNING_MODAL"}
 
             if zone == "LAYER_BODY":
@@ -615,6 +640,14 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
             return {"RUNNING_MODAL"}
 
         return {"PASS_THROUGH"}
+
+    def _begin_scrub(self, context: bpy.types.Context, layout, settings, mx: float) -> None:
+        """Move the CTI under the pointer and keep following it until the button is released."""
+        get_runtime_state().is_scrubbing = True
+        frame = max(0, int(round(x_to_frame(mx, layout.ruler.x, settings.scroll_x, settings.pixels_per_frame))))
+        context.scene.frame_set(frame)
+        sync_scene_layer_visibility(context.scene)
+        _tag_redraw_view3d(context)
 
     # ------------------------------------------------------------ graph editor
 
@@ -1485,11 +1518,18 @@ def register() -> None:
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     _register_keymap()
+    for handlers, callback in _playback_handlers():
+        if callback not in handlers:
+            handlers.append(callback)
 
 
 def unregister() -> None:
     _unregister_keymap()
+    for handlers, callback in _playback_handlers():
+        if callback in handlers:
+            handlers.remove(callback)
     state = get_runtime_state()
+    state.play_start_frame = None
     if state.cursor_kind and bpy.context.window is not None:
         bpy.context.window.cursor_modal_restore()
     state.cursor_kind = ""

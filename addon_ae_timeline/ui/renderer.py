@@ -25,6 +25,7 @@ from ..core.time_math import (
     compute_ruler_step,
     format_timecode,
     frame_to_x,
+    playhead_frames,
     visible_frame_range,
 )
 from .gpu_primitives import (
@@ -443,8 +444,20 @@ def _draw_footer(layout: TimelineLayout, settings) -> None:
 def _draw_playhead(context: bpy.types.Context, layout: TimelineLayout, settings) -> None:
     ruler = layout.ruler
     tb = layout.track_body
-    current_frame = context.scene.frame_current
-    px = frame_to_x(current_frame, ruler.x, settings.scroll_x, settings.pixels_per_frame)
+    screen = context.screen
+    cti_frame, preview_frame = playhead_frames(
+        context.scene.frame_current,
+        get_runtime_state().play_start_frame,
+        screen is not None and screen.is_animation_playing,
+    )
+
+    # Red playback line: track body only, no head
+    if preview_frame is not None:
+        rx = frame_to_x(preview_frame, ruler.x, settings.scroll_x, settings.pixels_per_frame)
+        if ruler.x <= rx <= ruler.right:
+            draw_line(rx, tb.y, rx, tb.top, AETheme.PLAYBACK_LINE, width=1.0)
+
+    px = frame_to_x(cti_frame, ruler.x, settings.scroll_x, settings.pixels_per_frame)
 
     # One-frame-wide translucent white box right of the CTI line; only when zoomed in close enough
     frame_w = max(1.0, float(settings.pixels_per_frame))

@@ -46,6 +46,7 @@ class AETheme:
     # Playhead / CTI (AE Blue)
     PLAYHEAD: RGBA = (0.243, 0.608, 1.000, 1.0)        # #3E9BFF
     PLAYHEAD_LINE: RGBA = (0.243, 0.608, 1.000, 0.90)
+    PLAYBACK_LINE: RGBA = (0.800, 0.050, 0.050, 1.000)     # red line that runs during playback
     PLAYHEAD_FRAME_BOX: RGBA = (1.000, 1.000, 1.000, 0.12)  # one-frame-wide box right of the CTI line
     PLAYHEAD_BOX_MIN_PPF: float = 12.0  # box only shows when zoomed in at least this many px/frame
 

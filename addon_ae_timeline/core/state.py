@@ -13,6 +13,7 @@ class TimelineRuntimeState:
     draw_handler: Any = None
     is_running: bool = False
     is_scrubbing: bool = False
+    play_start_frame: int | None = None  # frame where the running playback began
     is_panning: bool = False
     is_dragging_splitter: bool = False
     drag_col: int = 0               # 1 / 2 while a header column line is dragged
