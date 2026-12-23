@@ -575,6 +575,10 @@ class AE_TIMELINE_OT_canvas_modal(bpy.types.Operator):
                 _tag_redraw_view3d(context)
                 return {"RUNNING_MODAL"}
 
+            # The graph editor has its own vertical navigation; never scroll the sidebar from it
+            if settings.show_graph_editor and zone == "TRACK_BODY":
+                return {"RUNNING_MODAL"}
+
             settings.scroll_y = max(0.0, settings.scroll_y - direction * 22.0)
             _tag_redraw_view3d(context)
             return {"RUNNING_MODAL"}
